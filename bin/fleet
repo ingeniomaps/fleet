@@ -221,6 +221,13 @@ cmd_tunnel() {
   ssh -N "${tunnel_opts[@]}" "${fwd[@]}" "$(target "$node")" || ssh_failed $? "$node"
 }
 
+# Opens a URL with the desktop's handler. Chosen by system: on Linux "open" can be an unrelated command (openvt).
+open_url() {
+  local opener=xdg-open
+  [[ "$(uname)" == Darwin ]] && opener=open
+  command -v "$opener" >/dev/null 2>&1 && "$opener" "$1" >/dev/null 2>&1
+}
+
 cmd_login() {
   local node="$1" url="${2:-}"
   [[ -n "$url" ]] || die "usage: fleet $node login '<login url>' (in single quotes)" \
@@ -237,7 +244,8 @@ cmd_login() {
   fi
   msg "Tunnel localhost:$port → $node ($VIA) open for $((LOGIN_TUNNEL_SECONDS / 60)) minutes. Opening the login…" \
       "Túnel localhost:$port → $node ($VIA) abierto por $((LOGIN_TUNNEL_SECONDS / 60)) minutos. Abriendo el login…"
-  open "$url"
+  open_url "$url" || msg "Could not open your browser; open this URL in it yourself: $url" \
+                         "No pude abrir el navegador; abre tú esta URL: $url"
 }
 
 cmd_screen() {
@@ -245,7 +253,8 @@ cmd_screen() {
   host="$(ssh -G "$(target "$node")" 2>/dev/null | awk '/^hostname /{print $2}')"
   msg "Opening vnc://$host (on a Mac node: System Settings → General → Sharing → Screen Sharing)." \
       "Abriendo vnc://$host (en un nodo Mac: Ajustes → General → Compartir → Compartir pantalla)."
-  open "vnc://$host"
+  open_url "vnc://$host" || die "nothing here opens vnc:// links; install a VNC viewer (e.g. Remmina) and connect to $host" \
+                                "nada aquí abre enlaces vnc://; instala un visor VNC (p. ej. Remmina) y conéctate a $host"
 }
 
 # BatchMode makes ssh fail instead of asking for a password, so "ok" proves the key works.

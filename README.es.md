@@ -86,7 +86,9 @@ uno: `FLEET_LANG=en` o `FLEET_LANG=es`. Los comandos siempre son en inglés.
 
 ## Requisitos
 
-- Master: macOS o Linux con Bash y OpenSSH. `login` y `screen` usan `open`, así que por ahora son sólo para macOS.
+- Master: macOS o Linux con Bash y OpenSSH. `login` y `screen` abren los enlaces con `open` en macOS y
+  `xdg-open` en Linux; `screen` necesita un visor VNC que maneje enlaces `vnc://` (Compartir pantalla en macOS, Remmina
+  en Linux).
 - Nodos: macOS o Linux con un servidor SSH; tmux recomendado; Tailscale si quieres usar `away`. Ver
   [Preparar un nodo](#preparar-un-nodo).
 

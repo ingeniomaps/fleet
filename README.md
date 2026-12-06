@@ -85,7 +85,9 @@ Messages follow your system language: Spanish if it is Spanish, English otherwis
 
 ## Requirements
 
-- Master: macOS or Linux with Bash and OpenSSH. `login` and `screen` use `open`, so they are macOS-only for now.
+- Master: macOS or Linux with Bash and OpenSSH. `login` and `screen` open links with `open` on macOS and
+  `xdg-open` on Linux; `screen` needs a VNC viewer that handles `vnc://` links (Screen Sharing on macOS, Remmina on
+  Linux).
 - Nodes: macOS or Linux with an SSH server; tmux recommended; Tailscale if you want `away`. See
   [Prepare a node](#prepare-a-node).
 
