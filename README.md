@@ -19,6 +19,31 @@ git clone https://github.com/manuel-cubiko/fleet.git
 It links `bin/fleet` into `~/.local/bin` and adds `Include config.d/fleet-*` at the top of `~/.ssh/config`. Re-running
 it is safe.
 
+## Prepare a node
+
+Do this once on each worker machine, before `fleet add`.
+
+**macOS**
+
+1. System Settings → General → Sharing → turn on **Remote Login**. For `screen`, also turn on **Screen Sharing**.
+2. `brew install tmux`
+3. For `away`: `brew install --cask tailscale-app`, open Tailscale and sign in.
+
+**Linux**
+
+1. Install and start the SSH server:
+   - Debian/Ubuntu: `sudo apt install openssh-server && sudo systemctl enable --now ssh`
+   - Fedora: `sudo dnf install openssh-server && sudo systemctl enable --now sshd`
+2. Install tmux with your package manager.
+3. For `away`: `curl -fsSL https://tailscale.com/install.sh | sh`, then `sudo tailscale up` and sign in.
+4. For `screen`: a VNC server on the desktop.
+
+**Windows** is not supported yet: fleet runs its commands through a POSIX shell and tmux on the node, and Windows'
+OpenSSH opens cmd or PowerShell.
+
+Sign every node into the same Tailscale account as the master. Note the node's LAN IP and its Tailscale name (or
+`100.x` IP): `fleet add` takes both.
+
 ## Use
 
 ```bash
@@ -61,7 +86,8 @@ Messages follow your system language: Spanish if it is Spanish, English otherwis
 ## Requirements
 
 - Master: macOS or Linux with Bash and OpenSSH. `login` and `screen` use `open`, so they are macOS-only for now.
-- Nodes: an SSH server; tmux recommended; Tailscale if you want `away`.
+- Nodes: macOS or Linux with an SSH server; tmux recommended; Tailscale if you want `away`. See
+  [Prepare a node](#prepare-a-node).
 
 ## License
 
