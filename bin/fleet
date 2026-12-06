@@ -106,7 +106,7 @@ session_cmd() {
   if [[ -n "$dir" ]]; then
     q="$(printf '%q' "$(msg "No such directory on the node: $dir (relative to its home)" \
                             "No existe esa carpeta en el nodo: $dir (relativa a su home)")")"
-    cmd+="[ -d $(printf '%q' "$dir") ] || tmux has-session -t $(printf '%q' "=$session") 2>/dev/null "
+    cmd+="[ -d $(printf '%q' "$dir") ] || tmux has-session -t \\=$(printf '%q' "$session") 2>/dev/null "
     cmd+="|| { echo $q >&2; exit 1; }; "
   fi
   # With tmux the session outlives the connection; without it, it is a plain one that dies on disconnect.
@@ -255,10 +255,11 @@ cmd_screen() {
                                 "nada aquí abre enlaces vnc://; instala un visor VNC (p. ej. Remmina) y conéctate a $host"
 }
 
-# BatchMode makes ssh fail instead of asking for a password, so "ok" proves the key works.
+# BatchMode makes ssh fail instead of asking for a password, and ControlPath=none keeps it from reusing an open
+# connection (one opened with a password, or for another alias of the same host), so "ok" proves the key works.
 cmd_check() {
   local node="$1" err
-  if err="$(ssh -o BatchMode=yes -o ConnectTimeout=5 "$node" true 2>&1)"; then
+  if err="$(ssh -o BatchMode=yes -o ControlPath=none -o ConnectTimeout=5 "$node" true 2>&1)"; then
     printf '%-12s ok    %s\n' "$node" "$(node_host "$node")"
   elif [[ "$err" == *"Host key verification failed"* ]]; then
     die "first connection not accepted yet: run «ssh $node true» and answer yes" \
@@ -268,11 +269,13 @@ cmd_check() {
         "no llegué a '$node' ($(node_host "$node")): $(tail -1 <<<"$err")"
   fi
 
-  local missing locked script
+  local missing locked claude_ok script
   missing="$(msg MISSING FALTA)"
+  # "auth status" can say logged in while the token is rejected; only a real prompt proves it.
+  claude_ok="$(msg "ok    by auth status; to be sure: claude -p hi" "ok    según auth status; para asegurarte: claude -p hola")"
   locked="$(msg "LOCKED over SSH: gh and claude cannot see their login until it is unlocked" \
                 "BLOQUEADO por SSH: gh y claude no ven su login hasta desbloquearlo")"
-  script="M=$(printf '%q' "$missing"); L=$(printf '%q' "$locked")"'
+  script="M=$(printf '%q' "$missing"); L=$(printf '%q' "$locked"); C=$(printf '%q' "$claude_ok")"'
 printf "%-12s %s\n" system "$(uname -sm)"
 for t in tmux claude docker git gh tailscale; do
   if command -v $t >/dev/null 2>&1; then printf "%-12s ok    %s\n" $t "$(command -v $t)"
@@ -290,7 +293,7 @@ if [ "$(uname)" = Darwin ]; then
   security show-keychain-info >/dev/null 2>&1 && printf "%-12s ok\n" keychain || printf "%-12s %s\n" keychain "$L"
 fi
 command -v claude >/dev/null 2>&1 && { claude auth status 2>/dev/null | grep -q "\"loggedIn\": true" \
-  && printf "%-12s ok\n" "claude auth" || printf "%-12s %s claude auth login\n" "claude auth" "$M"; }
+  && printf "%-12s %s\n" "claude auth" "$C" || printf "%-12s %s claude auth login\n" "claude auth" "$M"; }
 if command -v gh >/dev/null 2>&1; then
   gh auth status >/dev/null 2>&1 && printf "%-12s ok\n" "gh auth" || printf "%-12s %s gh auth login\n" "gh auth" "$M"
 fi
@@ -504,9 +507,11 @@ main() {
             remote "$node" -t "$(session_cmd "$1" "${2:-}" 'claude; exec $SHELL -l')";;
     sessions) remote "$node" -T "tmux ls 2>/dev/null || echo $(printf '%q' "$(msg "No open tmux sessions." \
                                                                                   "No hay sesiones tmux abiertas.")")";;
+    # "=" asks tmux for the exact name; without it "close ro" would kill a session called "roax". It goes escaped
+    # because zsh, the default shell on macOS nodes, reads a word starting with "=" as a command lookup.
     close) [[ -n "${1:-}" ]] || die "usage: fleet $node close <session>" "uso: fleet $node close <sesion>"
            remote "$node" -T "command -v tmux >/dev/null || { echo $(printf '%q' "$(msg "The node has no tmux, so there are no sessions to close." \
-             "El nodo no tiene tmux, así que no hay sesiones que cerrar.")"); exit 1; }; tmux kill-session -t $(printf '%q' "$1")" \
+             "El nodo no tiene tmux, así que no hay sesiones que cerrar.")"); exit 1; }; tmux kill-session -t \\=$(printf '%q' "$1")" \
              && msg "Session '$1' closed." "Sesión '$1' cerrada.";;
     tunnel) cmd_tunnel "$node" "$@";;
     login) cmd_login "$node" "${1:-}";;
