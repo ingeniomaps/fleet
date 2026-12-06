@@ -59,7 +59,7 @@ fleet heavy sessions                 # qué hay abierto
 fleet heavy close api
 
 fleet heavy tunnel 3000              # el localhost:3000 del nodo en el tuyo
-fleet heavy login '<url>'            # un login que redirige a localhost:<puerto> en el nodo
+fleet heavy login '<url>'            # un login de navegador pedido en el nodo (gcloud, gh…)
 fleet heavy screen                   # el escritorio del nodo por VNC
 ```
 
@@ -81,8 +81,10 @@ fleet add heavy-casa 192.168.1.50 --user yo
   desconectarte, y `sessions` y `close` no están disponibles.
 - **Nodos macOS:** una sesión por SSH ve el llavero bloqueado, así que las herramientas que guardan ahí su login (`gh`,
   Claude Code) parecen sin sesión. Cuando pasa, `fleet` pide una vez la contraseña del nodo para desbloquearlo.
-- **Logins que vuelven a `localhost`:** `fleet <nodo> login '<url>'` lee el puerto del `redirect_uri` de la URL, lo
-  tuneliza por 10 minutos y abre la URL en tu navegador, así la redirección llega al nodo.
+- **Logins de navegador:** `fleet <nodo> login '<url>'` abre en tu máquina el login que una herramienta imprimió en el
+  nodo. Si el `redirect_uri` de la URL vuelve a `localhost:<puerto>`, antes tuneliza ese puerto por 10 minutos, así la
+  redirección llega al nodo. Si no, el proveedor te muestra un código: pégalo en el nodo (`gcloud auth login` funciona
+  así).
 
 ## Idioma
 

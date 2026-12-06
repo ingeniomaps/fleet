@@ -41,8 +41,8 @@ Uso:
   fleet <nombre> close <sesion>        cierra esa sesión tmux (y lo que corre adentro)
 
   fleet <nombre> tunnel <puerto> [...] trae localhost:<puerto> del nodo a tu localhost (Ctrl-C cierra)
-  fleet <nombre> login '<url>'         para un login que vuelve a localhost: abre el túnel del puerto
-                                       de la URL por 10 minutos y abre la URL en tu navegador
+  fleet <nombre> login '<url>'         abre en tu navegador un login pedido en el nodo; si vuelve a
+                                       localhost, antes abre el túnel de ese puerto por 10 minutos
   fleet <nombre> screen                abre el escritorio del nodo (Compartir Pantalla / VNC)
   fleet <nombre> check                 revisa la conexión, la llave y lo que el nodo tiene instalado
 
@@ -66,8 +66,8 @@ Usage:
   fleet <name> close <session>         closes that tmux session (and whatever runs in it)
 
   fleet <name> tunnel <port> [...]     brings the node's localhost:<port> to yours (Ctrl-C closes it)
-  fleet <name> login '<url>'           for a login that returns to localhost: tunnels the URL's port
-                                       for 10 minutes and opens the URL in your browser
+  fleet <name> login '<url>'           opens a login started on the node in your browser; if it returns
+                                       to localhost, first tunnels that port for 10 minutes
   fleet <name> screen                  opens the node's desktop (Screen Sharing / VNC)
   fleet <name> check                   checks the connection, the key and what the node has installed
 
@@ -229,8 +229,14 @@ cmd_login() {
   local decoded port
   decoded="$(printf '%b' "${url//%/\\x}")"
   port="$(grep -oE '(localhost|127\.0\.0\.1):[0-9]+' <<<"$decoded" | head -1 | cut -d: -f2 || true)"
-  [[ -n "$port" ]] || die "the URL does not return to localhost:<port>; open it directly in your browser" \
-                          "la URL no vuelve a localhost:<puerto>; ábrela directo en el navegador"
+  # Without a localhost redirect there is nothing to tunnel: the provider shows a code to paste on the node.
+  if [[ -z "$port" ]]; then
+    msg "This login does not return to localhost, so no tunnel. Opening it; paste the code it gives you on the node." \
+        "Este login no vuelve a localhost, así que no hace falta túnel. Lo abro; pega en el nodo el código que te dé."
+    open_url "$url" || msg "Could not open your browser; open this URL in it yourself: $url" \
+                           "No pude abrir el navegador; abre tú esta URL: $url"
+    return
+  fi
   ssh -f "${tunnel_opts[@]}" -L "$port:localhost:$port" "$node" sleep "$LOGIN_TUNNEL_SECONDS" \
     || die "could not open the tunnel on port $port (is it already in use here?)" \
            "no pude abrir el túnel al puerto $port (¿ya está ocupado aquí?)"

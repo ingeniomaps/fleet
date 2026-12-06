@@ -56,7 +56,7 @@ fleet heavy sessions                 # what is open
 fleet heavy close api
 
 fleet heavy tunnel 3000              # the node's localhost:3000 on yours
-fleet heavy login '<url>'            # a login that redirects to localhost:<port> on the node
+fleet heavy login '<url>'            # a browser login started on the node (gcloud, gh…)
 fleet heavy screen                   # the node's desktop over VNC
 ```
 
@@ -77,8 +77,10 @@ fleet add heavy-home 192.168.1.50 --user me
   disconnect, and `sessions` and `close` are not available.
 - **macOS nodes:** an SSH session sees the login keychain locked, so tools that keep their login there (`gh`, Claude
   Code) look logged out. When that happens, `fleet` asks for the node's password once to unlock it.
-- **Logins that return to `localhost`:** `fleet <node> login '<url>'` reads the port from the URL's `redirect_uri`,
-  tunnels it for 10 minutes and opens the URL in your browser, so the redirect lands on the node.
+- **Browser logins:** `fleet <node> login '<url>'` opens on your machine the login a tool printed on the node. If the
+  URL's `redirect_uri` returns to `localhost:<port>`, it first tunnels that port for 10 minutes, so the redirect lands
+  on the node. Otherwise the provider shows you a code: paste it back on the node (`gcloud auth login` works this
+  way).
 
 ## Language
 
