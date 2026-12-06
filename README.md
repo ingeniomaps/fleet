@@ -6,8 +6,8 @@ Work from a light laptop while heavy machines do the work. `fleet` registers you
 you into them with one word: a persistent tmux session, Claude Code in a project, a tunnel to a port, a browser login
 that has to come back to `localhost`, or the node's desktop.
 
-It is one Bash script on top of OpenSSH. Each node is just a pair of SSH aliases, so `ssh`, `scp`, `rsync` and any
-SSH-aware app work with them too.
+It is one Bash script on top of OpenSSH. Each node is just an SSH alias, so `ssh`, `scp`, `rsync` and any
+SSH-aware app work with it too.
 
 ## Install
 

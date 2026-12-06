@@ -6,8 +6,8 @@ Trabaja desde una laptop liviana mientras las máquinas pesadas hacen el trabajo
 trabajo (nodos) y te deja entrar a ellas con una palabra: una sesión de tmux que no se pierde, Claude Code en un
 proyecto, un túnel a un puerto, un login de navegador que tiene que volver a `localhost`, o el escritorio del nodo.
 
-Es un solo script de Bash sobre OpenSSH. Cada nodo es un par de alias de SSH, así que `ssh`, `scp`, `rsync` y cualquier
-app que hable SSH también funcionan con ellos.
+Es un solo script de Bash sobre OpenSSH. Cada nodo es solo un alias de SSH, así que `ssh`, `scp`, `rsync` y cualquier
+app que hable SSH también funcionan con él.
 
 ## Instalar
 
