@@ -12,7 +12,7 @@ SSH-aware app work with them too.
 ## Install
 
 ```bash
-git clone https://github.com/<you>/fleet.git
+git clone https://github.com/manuel-cubiko/fleet.git
 ./fleet/install.sh
 ```
 

@@ -12,7 +12,7 @@ app que hable SSH también funcionan con ellos.
 ## Instalar
 
 ```bash
-git clone https://github.com/<tu-usuario>/fleet.git
+git clone https://github.com/manuel-cubiko/fleet.git
 ./fleet/install.sh
 ```
 
