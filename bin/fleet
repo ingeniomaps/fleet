@@ -196,8 +196,8 @@ cmd_add() {
   case "$name" in list|add|edit|remove|doctor|help|version)
     die "'$name' cannot be a node name, pick another" "'$name' no sirve como nombre, elige otro";; esac
   [[ -f "$(node_file "$name")" ]] \
-    && die "'$name' already exists; change it with «fleet edit $name» or remove it with «fleet remove $name»" \
-           "'$name' ya existe; cámbialo con «fleet edit $name» o quítalo con «fleet remove $name»"
+    && die "'$name' already exists; change it with «fleet edit ${name}» or remove it with «fleet remove ${name}»" \
+           "'$name' ya existe; cámbialo con «fleet edit ${name}» o quítalo con «fleet remove ${name}»"
 
   mkdir -p "$CONF_DIR" "$HOME/.ssh/cm"
   chmod 700 "$CONF_DIR" "$HOME/.ssh/cm"

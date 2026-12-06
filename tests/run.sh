@@ -89,11 +89,12 @@ new_case() {
 }
 
 # Runs fleet in the case's HOME; extra VAR=value words before the arguments set the environment.
+# A UTF-8 locale, as on most desktops: there bash 3.2 reads a non-ASCII byte right after $var as part of its name.
 fleet() {
   local env=()
   while [[ $# -gt 0 && "$1" == *=* && "$1" != -* ]]; do env+=("$1"); shift; done
   OUT="$(env -u TMUX HOME="$CASE_DIR/home" PATH="$STUBS:$PATH" SHELL="$STUBS/shell" LOG="$LOG" \
-    TMUX_TMPDIR="$CASE_TMUX" USER=tester FLEET_LANG=en ${env[@]+"${env[@]}"} \
+    TMUX_TMPDIR="$CASE_TMUX" USER=tester FLEET_LANG=en LC_ALL=C.UTF-8 ${env[@]+"${env[@]}"} \
     "$FLEET_BASH" "$FLEET" "$@" 2>&1 </dev/null)"
   RC=$?
 }
