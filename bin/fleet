@@ -102,6 +102,13 @@ session_cmd() {
                           "El llavero del nodo está bloqueado: escribe la contraseña del nodo para desbloquearlo.")")"
   local cmd="if [ \"\$(uname)\" = Darwin ] && ! security show-keychain-info >/dev/null 2>&1; then "
   cmd+="echo $q; security unlock-keychain || exit 1; fi; "
+  # A new tmux session given a missing -c directory silently starts in the home directory.
+  if [[ -n "$dir" ]]; then
+    q="$(printf '%q' "$(msg "No such directory on the node: $dir (relative to its home)" \
+                            "No existe esa carpeta en el nodo: $dir (relativa a su home)")")"
+    cmd+="[ -d $(printf '%q' "$dir") ] || tmux has-session -t $(printf '%q' "=$session") 2>/dev/null "
+    cmd+="|| { echo $q >&2; exit 1; }; "
+  fi
   # With tmux the session outlives the connection; without it, it is a plain one that dies on disconnect.
   cmd+="if command -v tmux >/dev/null; then exec tmux new -A -s $(printf '%q' "$session")"
   [[ -n "$dir" ]] && cmd+=" -c $(printf '%q' "$dir")"
