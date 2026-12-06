@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# fleet's tests. Every case runs with a throwaway HOME under the system temp directory and fake ssh tools that
+# record what fleet asked for, so nothing reaches a real machine. The tmux cases run the remote command locally,
+# on a private tmux socket, and are skipped when tmux is not installed.
+#
+#   tests/run.sh                    with the bash on PATH
+#   FLEET_BASH=/bin/bash tests/run.sh   with another bash (macOS ships 3.2)
+#   FLEET=/path/to/fleet tests/run.sh   against another copy of the script
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+FLEET="${FLEET:-$ROOT/bin/fleet}"
+FLEET_BASH="${FLEET_BASH:-bash}"
+PASS=0
+FAIL=0
+SKIP=0
+
+TMP_ROOT="${TMPDIR:-/tmp}"
+TMP_ROOT="${TMP_ROOT%/}"
+WORK="$(mktemp -d "$TMP_ROOT/fleet-tests.XXXXXX")"
+# tmux sockets have a short path limit (about 100 bytes) that macOS's temp directory alone nearly fills.
+TMUX_ROOT="$(mktemp -d /tmp/fleet-tmux.XXXXXX)"
+# The cleanup deletes recursively, so it only ever touches the directories mktemp just made.
+cleanup() {
+  local d
+  for d in "$WORK" "$TMUX_ROOT"; do
+    case "$d" in
+      "$TMP_ROOT"/fleet-tests.*|/tmp/fleet-tmux.*) rm -rf -- "$d";;
+      *) echo "tests: not deleting '$d': mktemp did not make it" >&2;;
+    esac
+  done
+}
+trap cleanup EXIT
+
+# --- fake tools -------------------------------------------------------------------------------------------------
+
+STUBS="$WORK/bin"
+mkdir -p "$STUBS"
+
+# ssh: logs its arguments. -G prints the node's HostName like the real one; FAKE_SSH_FAIL makes it fail to
+# connect; FAKE_SSH_EXEC runs the remote command here, which is how the tmux cases see real behavior.
+cat > "$STUBS/ssh" <<'EOF'
+#!/usr/bin/env bash
+echo "ssh $*" >> "$LOG"
+for a in "$@"; do
+  if [[ "$a" == -G ]]; then
+    awk '/HostName/{print "hostname " $2; exit}' "$HOME/.ssh/config.d/fleet-${!#}"
+    exit 0
+  fi
+done
+if [[ -n "${FAKE_SSH_FAIL:-}" ]]; then echo "ssh: connect to host: Connection refused" >&2; exit 255; fi
+if [[ -n "${FAKE_SSH_EXEC:-}" ]]; then exec bash -c "${!#}"; fi
+exit 0
+EOF
+
+cat > "$STUBS/ssh-copy-id" <<'EOF'
+#!/usr/bin/env bash
+echo "ssh-copy-id $*" >> "$LOG"
+exit "${FAKE_COPY_RC:-0}"
+EOF
+
+for opener in open xdg-open; do
+  printf '#!/usr/bin/env bash\necho "open $*" >> "$LOG"\n' > "$STUBS/$opener"
+done
+
+# The node's login shell: runs the command without -l, so the stubs stay first on PATH.
+printf '#!/usr/bin/env bash\nexec bash -c "$2"\n' > "$STUBS/shell"
+# The macOS keychain check must not reach the real keychain.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$STUBS/security"
+chmod +x "$STUBS"/*
+
+# --- helpers ----------------------------------------------------------------------------------------------------
+
+CASE=""
+OUT=""
+RC=0
+
+# Starts a case with an empty HOME that already has a fleet key, so add never runs ssh-keygen.
+new_case() {
+  CASE="$1"
+  CASE_DIR="$WORK/case-$((PASS + FAIL + SKIP))"
+  CASE_TMUX="$TMUX_ROOT/$((PASS + FAIL + SKIP))"
+  mkdir -p "$CASE_DIR/home/.ssh/config.d" "$CASE_TMUX"
+  : > "$CASE_DIR/home/.ssh/id_ed25519_fleet"
+  : > "$CASE_DIR/home/.ssh/id_ed25519_fleet.pub"
+  LOG="$CASE_DIR/log"
+  : > "$LOG"
+}
+
+# Runs fleet in the case's HOME; extra VAR=value words before the arguments set the environment.
+fleet() {
+  local env=()
+  while [[ $# -gt 0 && "$1" == *=* && "$1" != -* ]]; do env+=("$1"); shift; done
+  OUT="$(env -u TMUX HOME="$CASE_DIR/home" PATH="$STUBS:$PATH" SHELL="$STUBS/shell" LOG="$LOG" \
+    TMUX_TMPDIR="$CASE_TMUX" USER=tester FLEET_LANG=en ${env[@]+"${env[@]}"} \
+    "$FLEET_BASH" "$FLEET" "$@" 2>&1 </dev/null)"
+  RC=$?
+}
+
+node_file() { echo "$CASE_DIR/home/.ssh/config.d/fleet-$1"; }
+tmux_here() { env -u TMUX TMUX_TMPDIR="$CASE_TMUX" tmux "$@"; }
+has_session() { tmux_here has-session -t "=$1" 2>/dev/null; }
+
+check() {
+  local desc="$1"; shift
+  if "$@"; then
+    PASS=$((PASS + 1))
+  else
+    FAIL=$((FAIL + 1))
+    printf 'FAIL  %s: %s\n' "$CASE" "$desc"
+    printf '      rc=%s\n' "$RC"
+    [[ -n "$OUT" ]] && printf '%s\n' "$OUT" | sed 's/^/      | /'
+  fi
+}
+skip() { SKIP=$((SKIP + 1)); printf 'skip  %s: %s\n' "$CASE" "$1"; }
+
+ok() { [[ "$RC" -eq 0 ]]; }
+failed() { [[ "$RC" -ne 0 ]]; }
+says() { grep -qF -- "$1" <<<"$OUT"; }
+logged() { grep -qF -- "$1" "$LOG"; }
+not() { ! "$@"; }
+exists() { [[ -f "$1" ]]; }
+
+# --- add, list, remove ------------------------------------------------------------------------------------------
+
+new_case "add writes the node and installs the key"
+fleet add box 10.0.0.5 --user me --port 2222
+check "exits 0" ok
+check "writes HostName" grep -qx '  HostName 10.0.0.5' "$(node_file box)"
+check "writes User" grep -qx '  User me' "$(node_file box)"
+check "writes Port" grep -qx '  Port 2222' "$(node_file box)"
+check "runs ssh-copy-id on the alias" logged "id_ed25519_fleet.pub box"
+
+new_case "add takes a Tailscale name and the master's user by default"
+fleet add heavy heavy.tail1234.ts.net
+check "exits 0" ok
+check "writes the name" grep -qx '  HostName heavy.tail1234.ts.net' "$(node_file heavy)"
+check "uses \$USER" grep -qx '  User tester' "$(node_file heavy)"
+
+for bad in "box 10.0.0.6 ProxyCommand evil" "box 10.0.0.6 --user a b" "box 10.0.0.6 --port 0" \
+           "box 10.0.0.6 --port 70000" "box 10.0.0.6 --port x" "Bad_Name 10.0.0.6" "list 10.0.0.6" "box" \
+           "box 10.0.0.6 --user" "box 10.0.0.6 --colour red"; do
+  new_case "add rejects: $bad"
+  # shellcheck disable=SC2086 # each case is a list of words on purpose
+  fleet add $bad
+  check "fails" failed
+  check "writes nothing" not exists "$(node_file box)"
+  check "does not try the key" not logged "ssh-copy-id"
+done
+
+new_case "add rejects a value that would inject an SSH option"
+fleet add box "10.0.0.6 ProxyCommand evil"
+check "fails" failed
+check "says the address is invalid" says "invalid address"
+
+new_case "add undoes the node when the key cannot be installed"
+fleet FAKE_COPY_RC=1 add box 10.0.0.5
+check "fails" failed
+check "removes the node file" not exists "$(node_file box)"
+check "says it was not registered" says "was not registered"
+fleet add box 10.0.0.5
+check "a retry works without remove" ok
+
+new_case "add refuses an existing name"
+fleet add box 10.0.0.5
+fleet add box 10.0.0.9
+check "fails" failed
+check "keeps the first address" grep -qx '  HostName 10.0.0.5' "$(node_file box)"
+
+new_case "list and remove"
+fleet add one 10.0.0.1
+fleet add two two.tail1234.ts.net --user me
+fleet list
+check "lists both" says "two              me         two.tail1234.ts.net"
+fleet remove one
+check "remove exits 0" ok
+check "remove deletes the file" not exists "$(node_file one)"
+fleet one sessions
+check "a removed node is unknown" says "unknown node 'one'"
+
+new_case "messages follow FLEET_LANG"
+fleet FLEET_LANG=es nobody sessions
+check "Spanish when asked" says "no conozco el nodo 'nobody'"
+fleet FLEET_LANG=en nobody sessions
+check "English when asked" says "unknown node 'nobody'"
+
+new_case "help lists every action"
+fleet help
+check "exits 0" ok
+for word in "fleet add" "fleet remove" "fleet doctor" " open " " claude " " sessions" " close " " tunnel " " login " \
+            " screen" " check"; do
+  check "mentions$word" says "$word"
+done
+
+# --- tunnel, login, screen --------------------------------------------------------------------------------------
+
+new_case "tunnel forwards each port to the node's localhost"
+fleet add box 10.0.0.5
+fleet box tunnel 3000 8080
+check "exits 0" ok
+check "forwards 3000" logged "-L 3000:localhost:3000"
+check "forwards 8080" logged "-L 8080:localhost:8080"
+fleet box tunnel 3000 abc
+check "rejects a port that is not a number" failed
+
+new_case "login tunnels a localhost redirect, then opens it"
+fleet add box 10.0.0.5
+url='https://accounts.example.com/auth?redirect_uri=http%3A%2F%2Flocalhost%3A8085%2F&state=x'
+fleet box login "$url"
+check "exits 0" ok
+check "tunnels the redirect port" logged "-L 8085:localhost:8085"
+check "opens the URL" logged "open $url"
+
+new_case "login opens a code-paste login without a tunnel"
+fleet add box 10.0.0.5
+url='https://accounts.example.com/auth?redirect_uri=https%3A%2F%2Fsdk.cloud.google.com%2Fauthcode.html'
+fleet box login "$url"
+check "exits 0" ok
+check "opens no tunnel" not logged " -L "
+check "opens the URL" logged "open $url"
+check "tells to paste the code" says "paste the code"
+
+new_case "screen opens the node's VNC address"
+fleet add box 10.0.0.5
+fleet box screen
+check "opens vnc://" logged "open vnc://10.0.0.5"
+
+# --- check ------------------------------------------------------------------------------------------------------
+
+new_case "check proves the key on a fresh connection"
+fleet add box 10.0.0.5
+fleet box check
+check "exits 0" ok
+check "reports the node" says "box"
+check "uses BatchMode" logged "BatchMode=yes"
+check "does not reuse an open connection" logged "ControlPath=none"
+
+new_case "check reports a node it cannot reach"
+fleet add box 10.0.0.5
+fleet FAKE_SSH_FAIL=1 box check
+check "fails" failed
+check "says so" says "could not reach 'box'"
+
+# --- sessions on a real tmux ------------------------------------------------------------------------------------
+
+if command -v tmux >/dev/null 2>&1; then
+  new_case "close kills only the session with that exact name"
+  fleet add box 10.0.0.5
+  tmux_here new -d -s roax
+  tmux_here new -d -s other
+  fleet FAKE_SSH_EXEC=1 box close ro
+  check "a name prefix fails" failed
+  check "roax survives" has_session roax
+  fleet FAKE_SSH_EXEC=1 box close roax
+  check "the exact name works" ok
+  check "roax is gone" not has_session roax
+  check "other is untouched" has_session other
+  fleet FAKE_SSH_EXEC=1 box sessions
+  check "sessions lists what is left" says "other:"
+  tmux_here kill-server 2>/dev/null || true
+
+  new_case "open refuses a missing folder for a new session"
+  fleet add box 10.0.0.5
+  fleet FAKE_SSH_EXEC=1 box open fresh no/such/dir
+  check "fails" failed
+  check "names the folder" says "No such directory on the node: no/such/dir"
+  check "creates no session" not has_session fresh
+  tmux_here new -d -s kept
+  fleet FAKE_SSH_EXEC=1 box open kept no/such/dir
+  check "an existing session is still resumed" not says "No such directory"
+  tmux_here kill-server 2>/dev/null || true
+else
+  CASE="tmux"; skip "tmux is not installed"
+fi
+
+echo
+echo "$PASS passed, $FAIL failed, $SKIP skipped ($("$FLEET_BASH" -c 'echo "bash $BASH_VERSION"'))"
+[[ "$FAIL" -eq 0 ]]

@@ -99,6 +99,16 @@ uno: `FLEET_LANG=en` o `FLEET_LANG=es`. Los comandos siempre son en inglés.
 - Nodos: macOS o Linux con un servidor SSH; tmux recomendado; Tailscale para llegar desde cualquier lado. Ver
   [Preparar un nodo](#preparar-un-nodo).
 
+## Pruebas
+
+```bash
+tests/run.sh
+```
+
+Cada caso corre con un `HOME` desechable y herramientas `ssh` simuladas, así que nada llega a una máquina real; los
+casos de sesiones usan un servidor tmux propio y se saltan si no hay tmux. El CI las corre en Linux y macOS (también
+con el `/bin/bash` 3.2 de macOS) y pasa `shellcheck` por todos los scripts.
+
 ## Licencia
 
 MIT

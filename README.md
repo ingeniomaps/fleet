@@ -95,6 +95,16 @@ Messages follow your system language: Spanish if it is Spanish, English otherwis
 - Nodes: macOS or Linux with an SSH server; tmux recommended; Tailscale to reach them from anywhere. See
   [Prepare a node](#prepare-a-node).
 
+## Tests
+
+```bash
+tests/run.sh
+```
+
+Each case runs with a throwaway `HOME` and fake `ssh` tools, so nothing reaches a real machine; the session cases
+use a private tmux server and are skipped without tmux. CI runs them on Linux and macOS (also with macOS's
+`/bin/bash` 3.2) and runs `shellcheck` on every script.
+
 ## License
 
 MIT

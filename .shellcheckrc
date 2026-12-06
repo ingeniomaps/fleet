@@ -1,0 +1,2 @@
+# fleet builds commands to run on the node: "$SHELL" and friends are meant to expand there, not here.
+disable=SC2016,SC2029
