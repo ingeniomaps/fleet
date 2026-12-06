@@ -12,15 +12,20 @@ app que hable SSH también funcionan con él.
 ## Instalar
 
 ```bash
-git clone https://github.com/manuel-cubiko/fleet.git
-./fleet/install.sh
+curl -fsSL https://github.com/ingeniomaps/fleet/releases/latest/download/install.sh | bash
 ```
 
-Enlaza `bin/fleet` en `~/.local/bin` y agrega `Include config.d/fleet-*` al principio de `~/.ssh/config`. Se puede
-correr las veces que haga falta. `fleet --version` dice qué versión tienes.
+Descarga el último `fleet` publicado, lo compara con su sha256 y lo copia en `~/.local/bin`; después agrega
+`Include config.d/fleet-*` al principio de `~/.ssh/config`. Se puede correr las veces que haga falta. Necesita `curl`;
+para instalar una versión en particular, pon `FLEET_VERSION=0.2.0` antes de `bash`.
 
-Para desinstalar, `./fleet/uninstall.sh` quita el enlace y la línea `Include`. Deja tus nodos
-(`~/.ssh/config.d/fleet-*`) y la llave de fleet, y te dice dónde están.
+- `fleet --version` dice qué versión tienes.
+- `fleet upgrade` instala encima la última versión publicada.
+- `fleet uninstall` quita `fleet` y la línea `Include`. Deja tus nodos (`~/.ssh/config.d/fleet-*`) y la llave de
+  fleet, y te dice dónde están.
+
+Para trabajar en el propio fleet, clona el repositorio y corre su `./install.sh`: enlaza el `bin/fleet` del clon en vez
+de copiar una versión publicada, así que actualizar es `git pull`.
 
 ## Preparar un nodo
 
