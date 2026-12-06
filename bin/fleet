@@ -92,7 +92,7 @@ require_node() {
 # Runs a command on the node through its login shell, so Homebrew/apt paths (tmux, claude) resolve.
 remote() {
   local node="$1" tty="$2" cmd="$3"
-  ssh $tty "$node" "\$SHELL -lc $(printf '%q' "$cmd")"
+  ssh "$tty" "$node" "\$SHELL -lc $(printf '%q' "$cmd")"
 }
 
 session_cmd() {
@@ -157,8 +157,9 @@ cmd_add() {
   [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] \
     || die "invalid address: '$host' (an IP or a host name)" "dirección inválida: '$host' (una IP o un nombre de host)"
   [[ "$user" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "invalid user: '$user'" "usuario inválido: '$user'"
-  [[ "$port" =~ ^[0-9]+$ ]] && (( 10#$port >= 1 && 10#$port <= 65535 )) \
-    || die "invalid port: '$port' (1-65535)" "puerto inválido: '$port' (1-65535)"
+  if ! [[ "$port" =~ ^[0-9]+$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
+    die "invalid port: '$port' (1-65535)" "puerto inválido: '$port' (1-65535)"
+  fi
   case "$name" in list|add|remove|doctor|help)
     die "'$name' cannot be a node name, pick another" "'$name' no sirve como nombre, elige otro";; esac
   [[ -f "$(node_file "$name")" ]] \
@@ -430,6 +431,7 @@ cmd_doctor() {
   else row fleet missing "$(msg "not on PATH: run install.sh" "no está en el PATH: corre install.sh")"; fi
   if command -v ssh >/dev/null 2>&1; then row ssh ok "$(ssh -V 2>&1)"
   else row ssh missing "$(msg "no OpenSSH client" "sin cliente OpenSSH")"; fi
+  # shellcheck disable=SC2088 # the ~ is text shown to the user, not a path to expand
   if grep -qsxF "Include config.d/fleet-*" "$HOME/.ssh/config"; then
     row "ssh config" ok "$(msg "includes the node files" "incluye los archivos de nodos")"
   else row "ssh config" missing "$(msg "~/.ssh/config does not include config.d/fleet-*: run install.sh" \
@@ -458,7 +460,8 @@ cmd_doctor() {
   if v="$(port_banner 22)" && [[ "$v" == SSH-* ]]; then
     row sshd ok "$v"
     if [[ "$OS" != Darwin ]] && command -v systemctl >/dev/null 2>&1; then
-      if systemctl is-enabled ssh ssh.socket sshd 2>/dev/null | grep -qx enabled; then
+      # Not a pipe: under pipefail, grep -q quitting early can fail the pipeline even when it matched.
+      if grep -qx enabled <<<"$(systemctl is-enabled ssh ssh.socket sshd 2>/dev/null)"; then
         row "sshd boot" ok "$(msg "starts at boot" "arranca con el sistema")"
       else
         row "sshd boot" warn "$(msg "not enabled at boot: sudo systemctl enable ssh" \
