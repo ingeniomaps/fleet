@@ -30,6 +30,7 @@ Uso:
                                        registra un nodo por su IP de red local o su nombre de
                                        Tailscale, e instala tu llave (pide su clave una vez)
   fleet remove <nombre>                borra el registro del nodo (no toca la máquina)
+  fleet doctor                         revisa esta máquina: lo que le falta como master y como nodo
 
   fleet <nombre>                       entra a la sesión tmux "main" del nodo (la crea si no existe)
   fleet <nombre> open <sesion> [carpeta]
@@ -56,6 +57,7 @@ Usage:
                                        registers a node by its LAN IP or Tailscale name and
                                        installs your key (asks its password once)
   fleet remove <name>                  forgets the node (does not touch the machine)
+  fleet doctor                         checks this machine: what it lacks as a master and as a node
 
   fleet <name>                         attaches to the node's "main" tmux session (creates it if missing)
   fleet <name> open <session> [dir]    attaches to another tmux session, optionally in that directory
@@ -145,7 +147,7 @@ cmd_add() {
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] \
     || die "invalid name: '$name' (lowercase, digits and dashes)" "nombre inválido: '$name' (minúsculas, números y guiones)"
   [[ "$port" =~ ^[0-9]+$ ]] || die "invalid port: '$port'" "puerto inválido: '$port'"
-  case "$name" in list|add|remove|help)
+  case "$name" in list|add|remove|doctor|help)
     die "'$name' cannot be a node name, pick another" "'$name' no sirve como nombre, elige otro";; esac
   [[ -f "$(node_file "$name")" ]] \
     && die "'$name' already exists; remove it first with: fleet remove $name" \
@@ -206,6 +208,13 @@ cmd_tunnel() {
   ssh -N "${tunnel_opts[@]}" "${fwd[@]}" "$node"
 }
 
+# Opens a URL with the desktop's handler. Chosen by system: on Linux "open" can be an unrelated command (openvt).
+open_url() {
+  local opener=xdg-open
+  [[ "$(uname)" == Darwin ]] && opener=open
+  command -v "$opener" >/dev/null 2>&1 && "$opener" "$1" >/dev/null 2>&1
+}
+
 cmd_login() {
   local node="$1" url="${2:-}"
   [[ -n "$url" ]] || die "usage: fleet $node login '<login url>' (in single quotes)" \
@@ -220,7 +229,8 @@ cmd_login() {
            "no pude abrir el túnel al puerto $port (¿ya está ocupado aquí?)"
   msg "Tunnel localhost:$port → $node open for $((LOGIN_TUNNEL_SECONDS / 60)) minutes. Opening the login…" \
       "Túnel localhost:$port → $node abierto por $((LOGIN_TUNNEL_SECONDS / 60)) minutos. Abriendo el login…"
-  open "$url"
+  open_url "$url" || msg "Could not open your browser; open this URL in it yourself: $url" \
+                         "No pude abrir el navegador; abre tú esta URL: $url"
 }
 
 cmd_screen() {
@@ -228,7 +238,8 @@ cmd_screen() {
   host="$(node_host "$1")"
   msg "Opening vnc://$host (on a Mac node: System Settings → General → Sharing → Screen Sharing)." \
       "Abriendo vnc://$host (en un nodo Mac: Ajustes → General → Compartir → Compartir pantalla)."
-  open "vnc://$host"
+  open_url "vnc://$host" || die "nothing here opens vnc:// links; install a VNC viewer (e.g. Remmina) and connect to $host" \
+                                "nada aquí abre enlaces vnc://; instala un visor VNC (p. ej. Remmina) y conéctate a $host"
 }
 
 # BatchMode makes ssh fail instead of asking for a password, so "ok" proves the key works.
@@ -275,12 +286,198 @@ true'
   remote "$node" -T "$script"
 }
 
+# Colors only on a terminal, and never when NO_COLOR is set, so piped output stays plain text.
+# Decided once here: paint runs inside $(…), where stdout is no longer the terminal.
+COLOR=""
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then COLOR=1; fi
+paint() {
+  if [[ -n "$COLOR" ]]; then printf '\033[%sm%s\033[0m' "$1" "$2"; else printf '%s' "$2"; fi
+}
+
+section() { printf '\n%s\n' "$(paint 1 "$1")"; }
+
+# doctor rows: label, state (ok, warn, missing), detail. The mark carries the state without color too.
+row() {
+  local mark
+  case "$2" in
+    ok) mark="$(paint 32 "✓")"; N_OK=$((N_OK + 1));;
+    warn) mark="$(paint 33 "!")"; N_WARN=$((N_WARN + 1));;
+    *) mark="$(paint 31 "✗")"; N_MISSING=$((N_MISSING + 1));;
+  esac
+  printf '  %s %-12s %s\n' "$mark" "$1" "${3:-}"
+}
+
+# Prints the first line a local port sends; fails if nothing listens. Loopback skips the firewall, so it proves
+# the service, not that others can reach it.
+port_banner() {
+  (
+    exec 3<>"/dev/tcp/127.0.0.1/$1" || exit 1
+    line=""
+    read -t 2 -r line <&3 || true
+    printf '%s' "${line%$'\r'}"
+  ) 2>/dev/null
+}
+
+doctor_firewall() {
+  local out
+  if [[ "$OS" == Darwin ]]; then
+    out="$(/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate 2>/dev/null || true)"
+    if [[ "$out" == *enabled* ]]; then
+      row firewall warn "$(msg "on: it must allow Remote Login (System Settings → Network → Firewall)" \
+                               "activo: debe permitir Sesión remota (Ajustes → Red → Firewall)")"
+    else
+      row firewall ok "$(msg "off" "apagado")"
+    fi
+  elif grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf; then
+    if out="$(sudo -n ufw status 2>/dev/null)"; then
+      if grep -Eq '^(22|22/tcp|OpenSSH)[[:space:]].*ALLOW' <<<"$out"; then
+        row firewall ok "$(msg "ufw allows port 22" "ufw permite el puerto 22")"
+      else
+        row firewall missing "$(msg "ufw blocks port 22: sudo ufw allow 22/tcp" \
+                                    "ufw bloquea el puerto 22: sudo ufw allow 22/tcp")"
+      fi
+    else
+      row firewall warn "$(msg "ufw is on and its rules need root; look for port 22 in: sudo ufw status" \
+                               "ufw está activo y sus reglas piden root; busca el puerto 22 en: sudo ufw status")"
+    fi
+  elif [[ "$(firewall-cmd --state 2>/dev/null || true)" == running ]]; then
+    if firewall-cmd --query-service=ssh >/dev/null 2>&1; then
+      row firewall ok "$(msg "firewalld allows ssh" "firewalld permite ssh")"
+    else
+      row firewall warn "$(msg "firewalld is on; confirm ssh in: sudo firewall-cmd --list-services" \
+                               "firewalld está activo; confirma ssh en: sudo firewall-cmd --list-services")"
+    fi
+  else
+    row firewall ok "$(msg "none on (ufw, firewalld)" "ninguno activo (ufw, firewalld)")"
+  fi
+}
+
+# A node that suspends drops off the network until someone wakes it by hand.
+doctor_sleep() {
+  local kind mins
+  if [[ "$OS" == Darwin ]]; then
+    mins="$(pmset -g 2>/dev/null | awk '$1 == "sleep" {print $2}')"
+    [[ -n "$mins" ]] || return 0
+    if [[ "$mins" == 0 ]]; then row sleep ok "$(msg "never sleeps" "no se suspende")"
+    else row sleep warn "$(msg "sleeps after $mins min idle: sudo pmset -a sleep 0" \
+                               "se suspende tras $mins min sin uso: sudo pmset -a sleep 0")"; fi
+  elif [[ "$(systemctl is-enabled sleep.target 2>/dev/null || true)" == masked ]]; then
+    row sleep ok "$(msg "suspend is masked" "la suspensión está deshabilitada")"
+  elif kind="$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 2>/dev/null)"; then
+    if [[ "$kind" == "'nothing'" ]]; then
+      row sleep ok "$(msg "does not suspend on AC power" "no se suspende enchufado")"
+    else
+      mins=$(( $(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-timeout | tr -dc 0-9) / 60 ))
+      row sleep warn "$(msg "suspends after $mins min idle on AC power (Settings → Power)" \
+                            "se suspende tras $mins min sin uso enchufado (Configuración → Energía)")"
+    fi
+  fi
+}
+
+cmd_doctor() {
+  OS="$(uname)"
+  N_OK=0 N_WARN=0 N_MISSING=0
+  local v lan="" ts_name="" ts_ip="" n
+
+  paint 1 "fleet doctor"; printf ' · %s\n' "$(hostname -s)"
+  section "$(msg "This machine" "Esta máquina")"
+  row system ok "$(uname -sm) · $USER"
+  if [[ "$OS" == Darwin ]]; then
+    lan="$(ipconfig getifaddr "$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')" 2>/dev/null || true)"
+  else
+    lan="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
+  fi
+  if [[ -n "$lan" ]]; then row "lan ip" ok "$lan"; else row "lan ip" missing "$(msg "no network route" "sin ruta de red")"; fi
+  if command -v tailscale >/dev/null 2>&1; then
+    if ts_ip="$(tailscale ip -4 2>/dev/null)"; then
+      ts_name="$(tailscale status --json 2>/dev/null | sed -n '/"DNSName"/{s/.*"DNSName": *"\([^"]*\)\.".*/\1/p;q;}' || true)"
+      row tailscale ok "$ts_ip · $ts_name"
+    else
+      row tailscale missing "$(msg "installed but offline: tailscale up" "instalado pero sin conexión: tailscale up")"
+    fi
+  else
+    row tailscale missing "$(msg "not installed; needed to reach nodes from anywhere" "sin instalar; hace falta para llegar desde cualquier lado")"
+  fi
+
+  section "$(msg "As master · to reach nodes" "Como master · para entrar a nodos")"
+  if v="$(command -v fleet 2>/dev/null)"; then row fleet ok "$v"
+  else row fleet missing "$(msg "not on PATH: run install.sh" "no está en el PATH: corre install.sh")"; fi
+  if command -v ssh >/dev/null 2>&1; then row ssh ok "$(ssh -V 2>&1)"
+  else row ssh missing "$(msg "no OpenSSH client" "sin cliente OpenSSH")"; fi
+  if grep -qsxF "Include config.d/fleet-*" "$HOME/.ssh/config"; then
+    row "ssh config" ok "$(msg "includes the node files" "incluye los archivos de nodos")"
+  else row "ssh config" missing "$(msg "~/.ssh/config does not include config.d/fleet-*: run install.sh" \
+                                       "~/.ssh/config no incluye config.d/fleet-*: corre install.sh")"; fi
+  if [[ -f "$KEY" ]]; then row key ok "$KEY"
+  else row key warn "$(msg "none yet; the first «fleet add» creates it" "aún no hay; la crea el primer «fleet add»")"; fi
+  n="$(shopt -s nullglob; set -- "$CONF_DIR"/fleet-*; echo $#)"
+  if [[ "$n" -gt 0 ]]; then row nodes ok "$n ($(msg "see: fleet list" "mira: fleet list"))"
+  else row nodes warn "$(msg "none registered: fleet add <name> <address>" \
+                             "ninguno registrado: fleet add <nombre> <direccion>")"; fi
+  if [[ "$OS" == Darwin ]]; then
+    row login ok open; row screen ok "$(msg "Screen Sharing" "Compartir pantalla")"
+  elif command -v xdg-open >/dev/null 2>&1; then
+    row login ok xdg-open
+    v="$(xdg-mime query default x-scheme-handler/vnc 2>/dev/null || true)"
+    if [[ -n "$v" ]]; then row screen ok "vnc:// → $v"
+    else row screen missing "$(msg "nothing opens vnc:// links; install a VNC viewer (e.g. Remmina)" \
+                                   "nada abre enlaces vnc://; instala un visor VNC (p. ej. Remmina)")"; fi
+  else
+    row login warn "$(msg "no xdg-open: login prints the URL instead of opening it" \
+                          "sin xdg-open: login imprime la URL en vez de abrirla")"
+    row screen missing "$(msg "no xdg-open to open vnc:// links" "sin xdg-open para abrir enlaces vnc://")"
+  fi
+
+  section "$(msg "As node · to be reached" "Como nodo · para que entren")"
+  if v="$(port_banner 22)" && [[ "$v" == SSH-* ]]; then
+    row sshd ok "$v"
+    if [[ "$OS" != Darwin ]] && command -v systemctl >/dev/null 2>&1; then
+      if systemctl is-enabled ssh ssh.socket sshd 2>/dev/null | grep -qx enabled; then
+        row "sshd boot" ok "$(msg "starts at boot" "arranca con el sistema")"
+      else
+        row "sshd boot" warn "$(msg "not enabled at boot: sudo systemctl enable ssh" \
+                                    "no arranca con el sistema: sudo systemctl enable ssh")"
+      fi
+    fi
+  elif [[ "$OS" == Darwin ]]; then
+    row sshd missing "$(msg "turn on Remote Login (System Settings → General → Sharing)" \
+                            "activa Sesión remota (Ajustes → General → Compartir)")"
+  else
+    row sshd missing "$(msg "nothing answers on port 22: install and start openssh-server" \
+                            "nada responde en el puerto 22: instala y arranca openssh-server")"
+  fi
+  doctor_firewall
+  n="$(grep -cs '^[a-z]' "$HOME/.ssh/authorized_keys" || true)"
+  if [[ "${n:-0}" -gt 0 ]]; then row authorized ok "$n $(msg "key(s) may log in" "llave(s) pueden entrar")"
+  else row authorized warn "$(msg "no keys yet; «fleet add» on the master installs one" \
+                                  "aún sin llaves; «fleet add» en la master instala una")"; fi
+  if command -v tmux >/dev/null 2>&1; then row tmux ok "$(tmux -V)"
+  else row tmux missing "$(msg "sessions will end on disconnect" "las sesiones se cerrarán al desconectarte")"; fi
+  if v="$(port_banner 5900)"; then row desktop ok "VNC :5900 ${v}"
+  elif port_banner 3389 >/dev/null; then
+    row desktop missing "$(msg "only RDP (:3389) is on; «fleet screen» speaks VNC" \
+                               "sólo hay RDP (:3389); «fleet screen» habla VNC")"
+  else
+    row desktop missing "$(msg "no VNC server on :5900; only «fleet screen» needs it" \
+                               "sin servidor VNC en :5900; sólo «fleet screen» lo necesita")"
+  fi
+  doctor_sleep
+
+  if [[ -n "$ts_name$lan" ]]; then
+    section "$(msg "To register this machine, on the master" "Para registrar esta máquina, en la master")"
+    echo "  fleet add $(hostname -s | tr 'A-Z_' 'a-z-') ${ts_name:-$lan} --user $USER"
+  fi
+
+  printf '\n%s · %s · %s\n' "$(paint 32 "✓ $N_OK")" "$(paint 33 "! $N_WARN")" "$(paint 31 "✗ $N_MISSING")"
+}
+
 main() {
   case "${1:-}" in
     ""|help|-h|--help) usage; echo; cmd_list; return;;
     list) cmd_list; return;;
     add) shift; cmd_add "$@"; return;;
     remove) shift; cmd_remove "$@"; return;;
+    doctor) cmd_doctor; return;;
   esac
 
   local node="$1"; shift

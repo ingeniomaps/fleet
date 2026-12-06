@@ -52,6 +52,7 @@ para `fleet add`.
 ```bash
 fleet add heavy heavy.tu-tailnet.ts.net --user yo   # una vez por nodo: instala tu llave
 fleet heavy check                                  # conexión, llave y lo que tiene el nodo
+fleet doctor                                       # esta máquina: qué le falta como master y como nodo
 
 fleet heavy claude api code/app      # Claude Code en una sesión de tmux; Ctrl-b d lo deja corriendo
 fleet heavy sessions                 # qué hay abierto
@@ -90,7 +91,9 @@ uno: `FLEET_LANG=en` o `FLEET_LANG=es`. Los comandos siempre son en inglés.
 
 ## Requisitos
 
-- Master: macOS o Linux con Bash y OpenSSH. `login` y `screen` usan `open`, así que por ahora son sólo para macOS.
+- Master: macOS o Linux con Bash y OpenSSH. `login` y `screen` abren los enlaces con `open` en macOS y
+  `xdg-open` en Linux; `screen` necesita un visor VNC que maneje enlaces `vnc://` (Compartir pantalla en macOS, Remmina
+  en Linux).
 - Nodos: macOS o Linux con un servidor SSH; tmux recomendado; Tailscale para llegar desde cualquier lado. Ver
   [Preparar un nodo](#preparar-un-nodo).
 

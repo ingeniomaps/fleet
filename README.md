@@ -49,6 +49,7 @@ Sign every node into the same Tailscale account as the master, and leave Tailsca
 ```bash
 fleet add heavy heavy.your-tailnet.ts.net --user me   # once per node: installs your key
 fleet heavy check                                    # connection, key, what the node has
+fleet doctor                                         # this machine: what it lacks as a master and as a node
 
 fleet heavy claude api code/app      # Claude Code in a tmux session; Ctrl-b d leaves it running
 fleet heavy sessions                 # what is open
@@ -86,7 +87,9 @@ Messages follow your system language: Spanish if it is Spanish, English otherwis
 
 ## Requirements
 
-- Master: macOS or Linux with Bash and OpenSSH. `login` and `screen` use `open`, so they are macOS-only for now.
+- Master: macOS or Linux with Bash and OpenSSH. `login` and `screen` open links with `open` on macOS and
+  `xdg-open` on Linux; `screen` needs a VNC viewer that handles `vnc://` links (Screen Sharing on macOS, Remmina on
+  Linux).
 - Nodes: macOS or Linux with an SSH server; tmux recommended; Tailscale to reach them from anywhere. See
   [Prepare a node](#prepare-a-node).
 
