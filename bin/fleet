@@ -153,7 +153,12 @@ cmd_add() {
   done
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] \
     || die "invalid name: '$name' (lowercase, digits and dashes)" "nombre inválido: '$name' (minúsculas, números y guiones)"
-  [[ "$port" =~ ^[0-9]+$ ]] || die "invalid port: '$port'" "puerto inválido: '$port'"
+  # Both land verbatim in the SSH config, where a space or a newline would start another option.
+  [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] \
+    || die "invalid address: '$host' (an IP or a host name)" "dirección inválida: '$host' (una IP o un nombre de host)"
+  [[ "$user" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "invalid user: '$user'" "usuario inválido: '$user'"
+  [[ "$port" =~ ^[0-9]+$ ]] && (( 10#$port >= 1 && 10#$port <= 65535 )) \
+    || die "invalid port: '$port' (1-65535)" "puerto inválido: '$port' (1-65535)"
   case "$name" in list|add|remove|doctor|help)
     die "'$name' cannot be a node name, pick another" "'$name' no sirve como nombre, elige otro";; esac
   [[ -f "$(node_file "$name")" ]] \
@@ -188,7 +193,12 @@ EOF
   chmod 600 "$(node_file "$name")"
   msg "Registered '$name': $host ($user, port $port). Installing your key (asks the node's password once)." \
       "Registrado '$name': $host ($user, puerto $port). Instalando tu llave (pide la clave del nodo una vez)."
-  ssh-copy-id -i "$KEY.pub" "$name"
+  # ssh-copy-id reaches the node through the alias, so the file has to exist first; without the key it is useless.
+  if ! ssh-copy-id -i "$KEY.pub" "$name"; then
+    rm -f -- "$(node_file "$name")"
+    die "could not install your key, so '$name' was not registered. Check the address, user and password, then retry." \
+        "no pude instalar tu llave, así que '$name' no quedó registrado. Revisa dirección, usuario y clave, y reintenta."
+  fi
   msg "Done: fleet $name" "Listo: fleet $name"
 }
 
