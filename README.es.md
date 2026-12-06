@@ -17,7 +17,10 @@ git clone https://github.com/manuel-cubiko/fleet.git
 ```
 
 Enlaza `bin/fleet` en `~/.local/bin` y agrega `Include config.d/fleet-*` al principio de `~/.ssh/config`. Se puede
-correr las veces que haga falta.
+correr las veces que haga falta. `fleet --version` dice qué versión tienes.
+
+Para desinstalar, `./fleet/uninstall.sh` quita el enlace y la línea `Include`. Deja tus nodos
+(`~/.ssh/config.d/fleet-*`) y la llave de fleet, y te dice dónde están.
 
 ## Preparar un nodo
 
@@ -69,6 +72,12 @@ las dos formas, regístrala dos veces:
 
 ```bash
 fleet add heavy-casa 192.168.1.50 --user yo
+```
+
+Si un nodo cambia de dirección, de usuario o de puerto, no hace falta borrarlo:
+
+```bash
+fleet edit heavy-casa --address 192.168.1.60
 ```
 
 `fleet help` muestra todas las acciones.

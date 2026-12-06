@@ -168,6 +168,33 @@ fleet add box 10.0.0.9
 check "fails" failed
 check "keeps the first address" grep -qx '  HostName 10.0.0.5' "$(node_file box)"
 
+new_case "edit changes the address and keeps the rest"
+fleet add box 10.0.0.5 --user me --port 2222
+: > "$LOG"
+fleet edit box --address box.tail1234.ts.net
+check "exits 0" ok
+check "writes the new address" grep -qx '  HostName box.tail1234.ts.net' "$(node_file box)"
+check "keeps the user" grep -qx '  User me' "$(node_file box)"
+check "keeps the port" grep -qx '  Port 2222' "$(node_file box)"
+check "does not install the key again" not logged "ssh-copy-id"
+fleet edit box --user other --port 22
+check "changes user and port" grep -qx '  User other' "$(node_file box)"
+check "changes the port" grep -qx '  Port 22' "$(node_file box)"
+
+for bad in "box --address 10.0.0.6@x" "box --port 0" "box --user" "box" "box --colour red" "nobody --address 10.0.0.6"; do
+  new_case "edit rejects: $bad"
+  fleet add box 10.0.0.5
+  # shellcheck disable=SC2086 # each case is a list of words on purpose
+  fleet edit $bad
+  check "fails" failed
+  check "keeps the old address" grep -qx '  HostName 10.0.0.5' "$(node_file box)"
+done
+
+new_case "add points an existing name to edit"
+fleet add box 10.0.0.5
+fleet add box 10.0.0.9
+check "mentions fleet edit" says "fleet edit box"
+
 new_case "list and remove"
 fleet add one 10.0.0.1
 fleet add two two.tail1234.ts.net --user me
@@ -185,10 +212,16 @@ check "Spanish when asked" says "no conozco el nodo 'nobody'"
 fleet FLEET_LANG=en nobody sessions
 check "English when asked" says "unknown node 'nobody'"
 
+new_case "version"
+fleet --version
+check "--version prints it" says "fleet 0."
+fleet version
+check "version prints it too" says "fleet 0."
+
 new_case "help lists every action"
 fleet help
 check "exits 0" ok
-for word in "fleet add" "fleet remove" "fleet doctor" " open " " claude " " sessions" " close " " tunnel " " login " \
+for word in "fleet add" "fleet edit" "fleet remove" "fleet doctor" " open " " claude " " sessions" " close " " tunnel " " login " \
             " screen" " check"; do
   check "mentions$word" says "$word"
 done
@@ -254,6 +287,34 @@ fleet add box 10.0.0.5
 fleet FAKE_SSH_FAIL=1 box check
 check "fails" failed
 check "says so" says "could not reach 'box'"
+
+# --- install and uninstall --------------------------------------------------------------------------------------
+
+new_case "uninstall undoes install and keeps nodes and key"
+printf 'Host other\n  HostName 10.9.9.9\n' > "$CASE_DIR/home/.ssh/config"
+OUT="$(HOME="$CASE_DIR/home" "$FLEET_BASH" "$ROOT/install.sh" 2>&1)"; RC=$?
+check "install exits 0" ok
+check "install links fleet" test -L "$CASE_DIR/home/.local/bin/fleet"
+check "install adds the Include" grep -qxF "Include config.d/fleet-*" "$CASE_DIR/home/.ssh/config"
+fleet add box 10.0.0.5
+OUT="$(HOME="$CASE_DIR/home" "$FLEET_BASH" "$ROOT/uninstall.sh" 2>&1)"; RC=$?
+check "uninstall exits 0" ok
+check "removes the link" not test -e "$CASE_DIR/home/.local/bin/fleet"
+check "removes the Include" not grep -qxF "Include config.d/fleet-*" "$CASE_DIR/home/.ssh/config"
+check "keeps the rest of the config" grep -qx '  HostName 10.9.9.9' "$CASE_DIR/home/.ssh/config"
+check "keeps the node file" exists "$(node_file box)"
+check "keeps the key" exists "$CASE_DIR/home/.ssh/id_ed25519_fleet"
+check "says what it kept" says "1 node file(s)"
+OUT="$(HOME="$CASE_DIR/home" "$FLEET_BASH" "$ROOT/uninstall.sh" 2>&1)"; RC=$?
+check "a second run is safe" ok
+
+new_case "uninstall keeps a fleet that is not this repo's"
+mkdir -p "$CASE_DIR/home/.local/bin"
+ln -s /usr/bin/true "$CASE_DIR/home/.local/bin/fleet"
+OUT="$(HOME="$CASE_DIR/home" "$FLEET_BASH" "$ROOT/uninstall.sh" 2>&1)"; RC=$?
+check "exits 0" ok
+check "keeps the other link" test -L "$CASE_DIR/home/.local/bin/fleet"
+check "says why" says "not this repo's fleet"
 
 # --- sessions on a real tmux ------------------------------------------------------------------------------------
 

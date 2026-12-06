@@ -4,6 +4,7 @@
 # Tailscale name, anything ssh can reach. Plain ssh, scp, rsync and any SSH-aware app see it too.
 set -euo pipefail
 
+VERSION="0.1.0"
 CONF_DIR="$HOME/.ssh/config.d"
 KEY="${FLEET_KEY:-$HOME/.ssh/id_ed25519_fleet}"
 LOGIN_TUNNEL_SECONDS=600
@@ -29,6 +30,8 @@ Uso:
   fleet add <nombre> <direccion> [--user <usuario>] [--port <puerto>]
                                        registra un nodo por su IP de red local o su nombre de
                                        Tailscale, e instala tu llave (pide su clave una vez)
+  fleet edit <nombre> [--address <direccion>] [--user <usuario>] [--port <puerto>]
+                                       cambia la dirección, el usuario o el puerto de un nodo
   fleet remove <nombre>                borra el registro del nodo (no toca la máquina)
   fleet doctor                         revisa esta máquina: lo que le falta como master y como nodo
 
@@ -48,7 +51,7 @@ Uso:
 
 Salir de tmux sin cerrar nada: Ctrl-b d. Las carpetas van relativas al home del nodo.
 Sin tmux en el nodo, la sesión es directa y se cierra al desconectarte; "sessions" y "close" necesitan tmux.
-Idioma: el del sistema; fuérzalo con FLEET_LANG=en o FLEET_LANG=es.
+Idioma: el del sistema; fuérzalo con FLEET_LANG=en o FLEET_LANG=es. Versión: fleet --version.
 EOF
   else cat <<'EOF'
 Usage:
@@ -56,6 +59,8 @@ Usage:
   fleet add <name> <address> [--user <user>] [--port <port>]
                                        registers a node by its LAN IP or Tailscale name and
                                        installs your key (asks its password once)
+  fleet edit <name> [--address <address>] [--user <user>] [--port <port>]
+                                       changes a node's address, user or port
   fleet remove <name>                  forgets the node (does not touch the machine)
   fleet doctor                         checks this machine: what it lacks as a master and as a node
 
@@ -73,13 +78,15 @@ Usage:
 
 Leave tmux without closing anything: Ctrl-b d. Directories are relative to the node's home.
 Without tmux on the node the session is a plain one that ends on disconnect; "sessions" and "close" need tmux.
-Language: the system's; force it with FLEET_LANG=en or FLEET_LANG=es.
+Language: the system's; force it with FLEET_LANG=en or FLEET_LANG=es. Version: fleet --version.
 EOF
   fi
 }
 
 node_file() { echo "$CONF_DIR/fleet-$1"; }
 node_host() { ssh -G "$1" 2>/dev/null | awk '/^hostname /{print $2}'; }
+# Reads one option (HostName, User, Port) from the node's file as fleet wrote it.
+node_field() { awk -v k="$2" '$1 == k {print $2; exit}' "$(node_file "$1")"; }
 
 require_node() {
   [[ "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]] \
@@ -137,6 +144,38 @@ cmd_list() {
   done
 }
 
+# Address, user and port land verbatim in the SSH config, where a space or a newline would start another option.
+check_node_fields() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] \
+    || die "invalid address: '$1' (an IP or a host name)" "dirección inválida: '$1' (una IP o un nombre de host)"
+  [[ "$2" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "invalid user: '$2'" "usuario inválido: '$2'"
+  if ! [[ "$3" =~ ^[0-9]+$ ]] || (( 10#$3 < 1 || 10#$3 > 65535 )); then
+    die "invalid port: '$3' (1-65535)" "puerto inválido: '$3' (1-65535)"
+  fi
+}
+
+# write_node <name> <address> <user> <port>
+write_node() {
+  cat > "$(node_file "$1")" <<EOF
+Host $1
+  HostName $2
+  IgnoreUnknown UseKeychain
+  ConnectTimeout 8
+  User $3
+  Port $4
+  IdentityFile $KEY
+  IdentitiesOnly yes
+  AddKeysToAgent yes
+  UseKeychain yes
+  ServerAliveInterval 30
+  ServerAliveCountMax 4
+  ControlMaster auto
+  ControlPath ~/.ssh/cm/%r@%h:%p
+  ControlPersist 10m
+EOF
+  chmod 600 "$(node_file "$1")"
+}
+
 cmd_add() {
   local usage_en="usage: fleet add <name> <address> [--user <user>] [--port <port>]"
   local usage_es="uso: fleet add <nombre> <direccion> [--user <usuario>] [--port <puerto>]"
@@ -153,18 +192,12 @@ cmd_add() {
   done
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] \
     || die "invalid name: '$name' (lowercase, digits and dashes)" "nombre inválido: '$name' (minúsculas, números y guiones)"
-  # Both land verbatim in the SSH config, where a space or a newline would start another option.
-  [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] \
-    || die "invalid address: '$host' (an IP or a host name)" "dirección inválida: '$host' (una IP o un nombre de host)"
-  [[ "$user" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "invalid user: '$user'" "usuario inválido: '$user'"
-  if ! [[ "$port" =~ ^[0-9]+$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
-    die "invalid port: '$port' (1-65535)" "puerto inválido: '$port' (1-65535)"
-  fi
-  case "$name" in list|add|remove|doctor|help)
+  check_node_fields "$host" "$user" "$port"
+  case "$name" in list|add|edit|remove|doctor|help|version)
     die "'$name' cannot be a node name, pick another" "'$name' no sirve como nombre, elige otro";; esac
   [[ -f "$(node_file "$name")" ]] \
-    && die "'$name' already exists; remove it first with: fleet remove $name" \
-           "'$name' ya existe; quítalo primero con: fleet remove $name"
+    && die "'$name' already exists; change it with «fleet edit $name» or remove it with «fleet remove $name»" \
+           "'$name' ya existe; cámbialo con «fleet edit $name» o quítalo con «fleet remove $name»"
 
   mkdir -p "$CONF_DIR" "$HOME/.ssh/cm"
   chmod 700 "$CONF_DIR" "$HOME/.ssh/cm"
@@ -174,24 +207,7 @@ cmd_add() {
     ssh-keygen -t ed25519 -f "$KEY" -C "fleet@$(hostname -s)"
   fi
 
-  cat > "$(node_file "$name")" <<EOF
-Host $name
-  HostName $host
-  IgnoreUnknown UseKeychain
-  ConnectTimeout 8
-  User $user
-  Port $port
-  IdentityFile $KEY
-  IdentitiesOnly yes
-  AddKeysToAgent yes
-  UseKeychain yes
-  ServerAliveInterval 30
-  ServerAliveCountMax 4
-  ControlMaster auto
-  ControlPath ~/.ssh/cm/%r@%h:%p
-  ControlPersist 10m
-EOF
-  chmod 600 "$(node_file "$name")"
+  write_node "$name" "$host" "$user" "$port"
   msg "Registered '$name': $host ($user, port $port). Installing your key (asks the node's password once)." \
       "Registrado '$name': $host ($user, puerto $port). Instalando tu llave (pide la clave del nodo una vez)."
   # ssh-copy-id reaches the node through the alias, so the file has to exist first; without the key it is useless.
@@ -201,6 +217,34 @@ EOF
         "no pude instalar tu llave, así que '$name' no quedó registrado. Revisa dirección, usuario y clave, y reintenta."
   fi
   msg "Done: fleet $name" "Listo: fleet $name"
+}
+
+# The key stays authorized on the machine, so edit does not install it again; check proves it at the new address.
+cmd_edit() {
+  local usage_en="usage: fleet edit <name> [--address <address>] [--user <user>] [--port <port>]"
+  local usage_es="uso: fleet edit <nombre> [--address <direccion>] [--user <usuario>] [--port <puerto>]"
+  local name="${1:-}"
+  [[ -n "$name" && "$name" != -* ]] || die "$usage_en" "$usage_es"
+  require_node "$name"
+  shift
+  [[ $# -gt 0 ]] || die "$usage_en" "$usage_es"
+  local host user port
+  host="$(node_field "$name" HostName)"
+  user="$(node_field "$name" User)"
+  port="$(node_field "$name" Port)"
+  user="${user:-$USER}" port="${port:-22}"
+  while [[ $# -gt 0 ]]; do
+    [[ $# -ge 2 ]] || die "$usage_en" "$usage_es"
+    case "$1" in
+      --address) host="$2";; --user) user="$2";; --port) port="$2";;
+      *) die "$usage_en" "$usage_es";;
+    esac
+    shift 2
+  done
+  check_node_fields "$host" "$user" "$port"
+  write_node "$name" "$host" "$user" "$port"
+  msg "Updated '$name': $host ($user, port $port). Try it with: fleet $name check" \
+      "Actualizado '$name': $host ($user, puerto $port). Pruébalo con: fleet $name check"
 }
 
 cmd_remove() {
@@ -506,8 +550,10 @@ main() {
     ""|help|-h|--help) usage; echo; cmd_list; return;;
     list) cmd_list; return;;
     add) shift; cmd_add "$@"; return;;
+    edit) shift; cmd_edit "$@"; return;;
     remove) shift; cmd_remove "$@"; return;;
     doctor) cmd_doctor; return;;
+    version|--version|-V) echo "fleet $VERSION"; return;;
   esac
 
   local node="$1"; shift

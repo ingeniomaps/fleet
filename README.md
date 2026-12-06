@@ -17,7 +17,10 @@ git clone https://github.com/manuel-cubiko/fleet.git
 ```
 
 It links `bin/fleet` into `~/.local/bin` and adds `Include config.d/fleet-*` at the top of `~/.ssh/config`. Re-running
-it is safe.
+it is safe. `fleet --version` tells which version you have.
+
+To uninstall, `./fleet/uninstall.sh` removes the link and the `Include` line. It keeps your nodes
+(`~/.ssh/config.d/fleet-*`) and the fleet key, and tells you where they are.
 
 ## Prepare a node
 
@@ -65,6 +68,12 @@ straight over it. Use a LAN IP for a machine without Tailscale. To reach one mac
 
 ```bash
 fleet add heavy-home 192.168.1.50 --user me
+```
+
+When a node moves to another address, user or port, there is no need to remove it:
+
+```bash
+fleet edit heavy-home --address 192.168.1.60
 ```
 
 `fleet help` lists every action.

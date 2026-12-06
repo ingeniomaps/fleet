@@ -15,7 +15,7 @@ jobs:
       - name: Install shellcheck
         run: command -v shellcheck || { sudo apt-get update -q && sudo apt-get install -y -q shellcheck; }
       - run: shellcheck --version
-      - run: shellcheck bin/fleet install.sh tests/run.sh
+      - run: shellcheck bin/fleet install.sh uninstall.sh tests/run.sh
 
   test:
     strategy:
