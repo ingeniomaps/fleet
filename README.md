@@ -27,7 +27,7 @@ Do this once on each worker machine, before `fleet add`.
 
 1. System Settings → General → Sharing → turn on **Remote Login**. For `screen`, also turn on **Screen Sharing**.
 2. `brew install tmux`
-3. For `away`: `brew install --cask tailscale-app`, open Tailscale and sign in.
+3. To reach it from anywhere: `brew install --cask tailscale-app`, open Tailscale and sign in.
 
 **Linux**
 
@@ -35,20 +35,20 @@ Do this once on each worker machine, before `fleet add`.
    - Debian/Ubuntu: `sudo apt install openssh-server && sudo systemctl enable --now ssh`
    - Fedora: `sudo dnf install openssh-server && sudo systemctl enable --now sshd`
 2. Install tmux with your package manager.
-3. For `away`: `curl -fsSL https://tailscale.com/install.sh | sh`, then `sudo tailscale up` and sign in.
+3. To reach it from anywhere: `curl -fsSL https://tailscale.com/install.sh | sh`, then `sudo tailscale up` and sign in.
 4. For `screen`: a VNC server on the desktop.
 
 **Windows** is not supported yet: fleet runs its commands through a POSIX shell and tmux on the node, and Windows'
 OpenSSH opens cmd or PowerShell.
 
-Sign every node into the same Tailscale account as the master. Note the node's LAN IP, its Tailscale name (or `100.x`
-IP), or both: `fleet add` needs at least one.
+Sign every node into the same Tailscale account as the master, and leave Tailscale SSH off (`sudo tailscale set
+--ssh=false`): fleet talks to the node's own SSH server with its key. Note the node's address for `fleet add`.
 
 ## Use
 
 ```bash
-fleet add heavy --lan 192.168.1.50 --ts heavy.your-tailnet.ts.net --user me   # once per node: installs your key
-fleet heavy check                                    # network, Tailscale, key, what the node has
+fleet add heavy heavy.your-tailnet.ts.net --user me   # once per node: installs your key
+fleet heavy check                                    # connection, key, what the node has
 
 fleet heavy claude api code/app      # Claude Code in a tmux session; Ctrl-b d leaves it running
 fleet heavy sessions                 # what is open
@@ -59,20 +59,18 @@ fleet heavy login '<url>'            # a login that redirects to localhost:<port
 fleet heavy screen                   # the node's desktop over VNC
 ```
 
-A node can have just one route: leave out `--lan` for a machine you only reach through Tailscale, or `--ts` for one
-that has no Tailscale. Everything goes over the local network; put `away` first to go through Tailscale instead (a
-node with only Tailscale always goes that way):
+A node is a name and an address. Use the Tailscale name to reach it from anywhere: on the same network Tailscale goes
+straight over it. Use a LAN IP for a machine without Tailscale. To reach one machine both ways, register it twice:
 
 ```bash
-fleet away heavy claude api code/app
+fleet add heavy-home 192.168.1.50 --user me
 ```
 
 `fleet help` lists every action.
 
 ## How it works
 
-- **One or two routes per node.** `~/.ssh/config.d/fleet-heavy` defines `heavy` (its default route: the LAN, or
-  Tailscale if that is all it has) and `heavy-ts` (Tailscale) for the same machine, sharing one key
+- **One SSH alias per node.** `~/.ssh/config.d/fleet-heavy` defines `heavy`, with one key for every node
   (`~/.ssh/id_ed25519_fleet`) and connection reuse.
 - **Sessions survive disconnects** when the node has tmux. Without it you still get a session, but it ends when you
   disconnect, and `sessions` and `close` are not available.
@@ -89,7 +87,7 @@ Messages follow your system language: Spanish if it is Spanish, English otherwis
 ## Requirements
 
 - Master: macOS or Linux with Bash and OpenSSH. `login` and `screen` use `open`, so they are macOS-only for now.
-- Nodes: macOS or Linux with an SSH server; tmux recommended; Tailscale if you want `away`. See
+- Nodes: macOS or Linux with an SSH server; tmux recommended; Tailscale to reach them from anywhere. See
   [Prepare a node](#prepare-a-node).
 
 ## License
