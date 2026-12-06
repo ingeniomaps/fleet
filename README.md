@@ -12,15 +12,20 @@ SSH-aware app work with it too.
 ## Install
 
 ```bash
-git clone https://github.com/manuel-cubiko/fleet.git
-./fleet/install.sh
+curl -fsSL https://github.com/ingeniomaps/fleet/releases/latest/download/install.sh | bash
 ```
 
-It links `bin/fleet` into `~/.local/bin` and adds `Include config.d/fleet-*` at the top of `~/.ssh/config`. Re-running
-it is safe. `fleet --version` tells which version you have.
+It downloads the latest released `fleet`, checks it against its sha256 and copies it into `~/.local/bin`, then adds
+`Include config.d/fleet-*` at the top of `~/.ssh/config`. Re-running it is safe. It needs `curl`; to install one
+release in particular, put `FLEET_VERSION=0.2.0` before `bash`.
 
-To uninstall, `./fleet/uninstall.sh` removes the link and the `Include` line. It keeps your nodes
-(`~/.ssh/config.d/fleet-*`) and the fleet key, and tells you where they are.
+- `fleet --version` tells which version you have.
+- `fleet upgrade` installs the latest release over it.
+- `fleet uninstall` removes `fleet` and the `Include` line. It keeps your nodes (`~/.ssh/config.d/fleet-*`) and the
+  fleet key, and tells you where they are.
+
+To work on fleet itself, clone the repository and run its `./install.sh`: it links the clone's `bin/fleet` instead of
+copying a release, so `git pull` is the upgrade.
 
 ## Prepare a node
 

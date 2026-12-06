@@ -1,0 +1,44 @@
+name: release
+
+# Publishes fleet, its checksum and the installer as a release when VERSION in bin/fleet names a version that has
+# none yet. Those three files are what install.sh and «fleet upgrade» download, so nobody needs a clone.
+on:
+  push:
+    branches: [main]
+    paths: [bin/fleet]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the version
+        id: version
+        run: |
+          v="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' bin/fleet)"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bin/fleet has no VERSION like 1.2.3: '$v'" >&2; exit 1; }
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then echo "released=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Tests
+        if: steps.version.outputs.released != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q tmux
+          bash tests/run.sh
+      - name: Publish
+        if: steps.version.outputs.released != 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          mkdir dist
+          cp bin/fleet install.sh dist/
+          (cd dist && sha256sum fleet > fleet.sha256)
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "fleet ${TAG#v}" --generate-notes \
+            dist/fleet dist/fleet.sha256 dist/install.sh

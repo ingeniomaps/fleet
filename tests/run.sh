@@ -123,6 +123,35 @@ logged() { grep -qF -- "$1" "$LOG"; }
 not() { ! "$@"; }
 exists() { [[ -f "$1" ]]; }
 
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'
+}
+
+# Lays out what a release publishes (fleet, its checksum, the installer) in the case's directory, reachable as a
+# file:// URL. A version argument stamps that version into the released fleet.
+RELEASE=""
+make_release() {
+  RELEASE="$CASE_DIR/release"
+  mkdir -p "$RELEASE"
+  sed "s/^VERSION=.*/VERSION=\"${1:-0.0.1}\"/" "$ROOT/bin/fleet" > "$RELEASE/fleet"
+  echo "$(sha256_of "$RELEASE/fleet")  fleet" > "$RELEASE/fleet.sha256"
+  cp "$ROOT/install.sh" "$RELEASE/install.sh"
+}
+
+# Runs the installer the way «curl … | bash» does: from stdin, with no script file and no clone around it.
+install_piped() {
+  OUT="$(env HOME="$CASE_DIR/home" PATH="$STUBS:$PATH" FLEET_RELEASE_URL="file://$RELEASE" \
+    "$FLEET_BASH" < "$ROOT/install.sh" 2>&1)"
+  RC=$?
+}
+
+# Runs the fleet the installer copied, not the clone's.
+installed_fleet() {
+  OUT="$(env HOME="$CASE_DIR/home" PATH="$STUBS:$PATH" FLEET_LANG=en FLEET_RELEASE_URL="file://$RELEASE" \
+    "$FLEET_BASH" "$CASE_DIR/home/.local/bin/fleet" "$@" 2>&1 </dev/null)"
+  RC=$?
+}
+
 # --- add, list, remove ------------------------------------------------------------------------------------------
 
 new_case "add writes the node and installs the key"
@@ -222,7 +251,7 @@ check "version prints it too" says "fleet 0."
 new_case "help lists every action"
 fleet help
 check "exits 0" ok
-for word in "fleet add" "fleet edit" "fleet remove" "fleet doctor" " open " " claude " " sessions" " close " " tunnel " " login " \
+for word in "fleet add" "fleet edit" "fleet remove" "fleet doctor" "fleet upgrade" "fleet uninstall" " open " " claude " " sessions" " close " " tunnel " " login " \
             " screen" " check"; do
   check "mentions$word" says "$word"
 done
@@ -298,7 +327,7 @@ check "install exits 0" ok
 check "install links fleet" test -L "$CASE_DIR/home/.local/bin/fleet"
 check "install adds the Include" grep -qxF "Include config.d/fleet-*" "$CASE_DIR/home/.ssh/config"
 fleet add box 10.0.0.5
-OUT="$(HOME="$CASE_DIR/home" "$FLEET_BASH" "$ROOT/uninstall.sh" 2>&1)"; RC=$?
+OUT="$(HOME="$CASE_DIR/home" FLEET_LANG=en "$FLEET_BASH" "$ROOT/uninstall.sh" 2>&1)"; RC=$?
 check "uninstall exits 0" ok
 check "removes the link" not test -e "$CASE_DIR/home/.local/bin/fleet"
 check "removes the Include" not grep -qxF "Include config.d/fleet-*" "$CASE_DIR/home/.ssh/config"
@@ -306,16 +335,119 @@ check "keeps the rest of the config" grep -qx '  HostName 10.9.9.9' "$CASE_DIR/h
 check "keeps the node file" exists "$(node_file box)"
 check "keeps the key" exists "$CASE_DIR/home/.ssh/id_ed25519_fleet"
 check "says what it kept" says "1 node file(s)"
-OUT="$(HOME="$CASE_DIR/home" "$FLEET_BASH" "$ROOT/uninstall.sh" 2>&1)"; RC=$?
+OUT="$(HOME="$CASE_DIR/home" FLEET_LANG=en "$FLEET_BASH" "$ROOT/uninstall.sh" 2>&1)"; RC=$?
 check "a second run is safe" ok
 
-new_case "uninstall keeps a fleet that is not this repo's"
+new_case "uninstall keeps a fleet that is not the one running"
 mkdir -p "$CASE_DIR/home/.local/bin"
 ln -s /usr/bin/true "$CASE_DIR/home/.local/bin/fleet"
-OUT="$(HOME="$CASE_DIR/home" "$FLEET_BASH" "$ROOT/uninstall.sh" 2>&1)"; RC=$?
+OUT="$(HOME="$CASE_DIR/home" FLEET_LANG=en "$FLEET_BASH" "$ROOT/uninstall.sh" 2>&1)"; RC=$?
 check "exits 0" ok
 check "keeps the other link" test -L "$CASE_DIR/home/.local/bin/fleet"
-check "says why" says "not this repo's fleet"
+check "says why" says "it is not this fleet"
+
+# --- install without a clone ------------------------------------------------------------------------------------
+
+BIN="home/.local/bin/fleet"
+
+new_case "the piped installer copies the released fleet"
+make_release 0.0.1
+install_piped
+check "exits 0" ok
+check "installs a file, not a link" test -f "$CASE_DIR/$BIN" -a ! -L "$CASE_DIR/$BIN"
+check "makes it executable" test -x "$CASE_DIR/$BIN"
+check "adds the Include" grep -qxF "Include config.d/fleet-*" "$CASE_DIR/home/.ssh/config"
+check "leaves nothing half-written" not test -e "$CASE_DIR/$BIN.new"
+installed_fleet --version
+check "the copy runs" says "fleet 0.0.1"
+install_piped
+check "a second run is safe" ok
+
+new_case "the installer refuses a download that does not match its checksum"
+make_release 0.0.1
+echo "# tampered" >> "$RELEASE/fleet"
+install_piped
+check "fails" failed
+check "says so" says "does not match its checksum"
+check "installs nothing" not test -e "$CASE_DIR/$BIN"
+
+new_case "the installer fails when the release is not there"
+RELEASE="$CASE_DIR/no-such-release"
+install_piped
+check "fails" failed
+check "installs nothing" not test -e "$CASE_DIR/$BIN"
+
+new_case "the installer keeps a file that is not fleet"
+make_release 0.0.1
+mkdir -p "$CASE_DIR/home/.local/bin"
+echo "not fleet" > "$CASE_DIR/$BIN"
+install_piped
+check "fails" failed
+check "keeps the file" grep -qx "not fleet" "$CASE_DIR/$BIN"
+
+new_case "the installer keeps a link to a clone"
+make_release 0.0.1
+mkdir -p "$CASE_DIR/home/.local/bin"
+ln -s "$ROOT/bin/fleet" "$CASE_DIR/$BIN"
+install_piped
+check "fails" failed
+check "keeps the link" test -L "$CASE_DIR/$BIN"
+
+new_case "FLEET_VERSION picks that release"
+# The fake curl only records the URL: the case is about which one the installer asks for.
+mkdir -p "$CASE_DIR/fakebin"
+printf '#!/usr/bin/env bash\necho "curl $*" >> "$LOG"\nexit 22\n' > "$CASE_DIR/fakebin/curl"
+chmod +x "$CASE_DIR/fakebin/curl"
+OUT="$(env HOME="$CASE_DIR/home" PATH="$CASE_DIR/fakebin:$PATH" LOG="$LOG" FLEET_VERSION=1.2.3 \
+  "$FLEET_BASH" < "$ROOT/install.sh" 2>&1)"; RC=$?
+check "asks for the pinned release" logged "releases/download/v1.2.3/fleet"
+OUT="$(env HOME="$CASE_DIR/home" PATH="$CASE_DIR/fakebin:$PATH" LOG="$LOG" "$FLEET_BASH" < "$ROOT/install.sh" 2>&1)"; RC=$?
+check "asks for the latest one otherwise" logged "releases/latest/download/fleet"
+
+new_case "upgrade replaces the installed copy with the latest release"
+make_release 0.0.1
+install_piped
+make_release 0.0.2
+installed_fleet upgrade
+check "exits 0" ok
+installed_fleet --version
+check "runs the new version" says "fleet 0.0.2"
+
+new_case "a failed upgrade leaves the installed copy"
+make_release 0.0.1
+install_piped
+make_release 0.0.2
+echo "# tampered" >> "$RELEASE/fleet"
+installed_fleet upgrade
+check "fails" failed
+check "says which version is still there" says "fleet 0.0.1 is still installed"
+installed_fleet --version
+check "the old version still runs" says "fleet 0.0.1"
+
+new_case "upgrade from a clone points to git pull"
+make_release 0.0.2
+fleet FLEET_RELEASE_URL="file://$RELEASE" upgrade
+check "fails" failed
+check "says how" says "git pull"
+check "installs nothing" not test -e "$CASE_DIR/$BIN"
+
+new_case "uninstall removes an installed copy and keeps nodes and key"
+make_release 0.0.1
+install_piped
+fleet add box 10.0.0.5
+installed_fleet uninstall
+check "exits 0" ok
+check "removes the copy" not test -e "$CASE_DIR/$BIN"
+check "removes the Include" not grep -qxF "Include config.d/fleet-*" "$CASE_DIR/home/.ssh/config"
+check "keeps the node file" exists "$(node_file box)"
+check "says what it kept" says "1 node file(s)"
+
+new_case "upgrade and uninstall cannot be node names"
+for name in upgrade uninstall; do
+  fleet add "$name" 10.0.0.5
+  check "$name is refused" failed
+  check "$name writes nothing" not exists "$(node_file "$name")"
+done
 
 # --- sessions on a real tmux ------------------------------------------------------------------------------------
 
