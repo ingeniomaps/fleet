@@ -49,6 +49,7 @@ Sign every node into the same Tailscale account as the master. Note the node's L
 ```bash
 fleet add heavy 192.168.1.50 heavy.your-tailnet.ts.net me   # once per node: creates a key, installs it
 fleet heavy check                                           # network, Tailscale, key, what the node has
+fleet doctor                                                # this machine: what it lacks as a master and as a node
 
 fleet heavy claude api code/app      # Claude Code in a tmux session; Ctrl-b d leaves it running
 fleet heavy sessions                 # what is open

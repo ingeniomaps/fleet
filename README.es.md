@@ -50,6 +50,7 @@ nombre de Tailscale (o su IP `100.x`): `fleet add` pide las dos.
 ```bash
 fleet add heavy 192.168.1.50 heavy.tu-tailnet.ts.net yo   # una vez por nodo: crea una llave y la instala
 fleet heavy check                                         # red, Tailscale, llave y lo que tiene el nodo
+fleet doctor                                              # esta máquina: qué le falta como master y como nodo
 
 fleet heavy claude api code/app      # Claude Code en una sesión de tmux; Ctrl-b d lo deja corriendo
 fleet heavy sessions                 # qué hay abierto
