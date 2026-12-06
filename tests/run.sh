@@ -50,6 +50,7 @@ for a in "$@"; do
 done
 if [[ -n "${FAKE_SSH_FAIL:-}" ]]; then echo "ssh: connect to host: Connection refused" >&2; exit 255; fi
 if [[ -n "${FAKE_SSH_EXEC:-}" ]]; then exec bash -c "${!#}"; fi
+if [[ -n "${FAKE_SSH_HOLD:-}" ]]; then echo $$ > "$(dirname "$LOG")/ssh.pid"; exec sleep 30; fi
 exit 0
 EOF
 
@@ -202,6 +203,19 @@ check "forwards 3000" logged "-L 3000:localhost:3000"
 check "forwards 8080" logged "-L 8080:localhost:8080"
 fleet box tunnel 3000 abc
 check "rejects a port that is not a number" failed
+
+new_case "stopping tunnel stops its ssh"
+fleet add box 10.0.0.5
+# The fake ssh stays up like a real tunnel; killing fleet has to take it down too, not leave it holding the port.
+env HOME="$CASE_DIR/home" PATH="$STUBS:$PATH" LOG="$LOG" FAKE_SSH_HOLD=1 FLEET_LANG=en \
+  "$FLEET_BASH" "$FLEET" box tunnel 3000 >/dev/null 2>&1 </dev/null &
+TUNNEL_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$CASE_DIR/ssh.pid" ]] && break; sleep 0.2; done
+SSH_PID="$(cat "$CASE_DIR/ssh.pid" 2>/dev/null)"
+kill "$TUNNEL_PID" 2>/dev/null; wait "$TUNNEL_PID" 2>/dev/null; sleep 0.3
+check "the fake ssh started" test -n "$SSH_PID"
+check "no ssh is left running" not kill -0 "${SSH_PID:-0}" 2>/dev/null
+[[ -n "$SSH_PID" ]] && kill "$SSH_PID" 2>/dev/null
 
 new_case "login tunnels a localhost redirect, then opens it"
 fleet add box 10.0.0.5

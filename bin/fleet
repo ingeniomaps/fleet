@@ -223,7 +223,8 @@ cmd_tunnel() {
   done
   msg "Tunnel open: $(printf 'http://localhost:%s ' "$@")→ $node. Ctrl-C to close it." \
       "Túnel abierto: $(printf 'http://localhost:%s ' "$@")→ $node. Ctrl-C para cerrarlo."
-  ssh -N "${tunnel_opts[@]}" "${fwd[@]}" "$node"
+  # exec: fleet becomes the ssh, so whatever stops fleet also closes the tunnel instead of orphaning it.
+  exec ssh -N "${tunnel_opts[@]}" "${fwd[@]}" "$node"
 }
 
 # Opens a URL with the desktop's handler. Chosen by system: on Linux "open" can be an unrelated command (openvt).
