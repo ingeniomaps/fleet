@@ -48,9 +48,14 @@ cleanup() {
 }
 
 install_release() {
-  local dest="$BIN_DIR/fleet" url want got
+  local dest="$BIN_DIR/fleet" url want got link=""
+  # A link is what installing from a clone leaves. Replacing it is safe when it points at a fleet or at nothing:
+  # the move below swaps the link itself, never the file it points to.
   if [[ -L "$dest" ]]; then
-    fail "$dest is a link to $(readlink "$dest"), not a copy this installer made; remove it and re-run."
+    link="$(readlink "$dest")"
+    if [[ -e "$dest" ]] && ! grep -qsF "$MARK" "$dest"; then
+      fail "$dest is a link to $link, which is not fleet; remove the link (rm $dest) and re-run."
+    fi
   elif [[ -e "$dest" ]] && ! grep -qF "$MARK" "$dest"; then
     fail "$dest already exists and is not fleet; move it away and re-run."
   fi
@@ -72,6 +77,7 @@ install_release() {
   chmod 755 "$dest.new"
   mv -f "$dest.new" "$dest"
   echo "installed $dest ($(bash "$dest" --version))"
+  [[ -z "$link" ]] || echo "replaced  the link to $link, which was left as it is"
 }
 
 include_nodes() {

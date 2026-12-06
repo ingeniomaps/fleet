@@ -4,7 +4,7 @@
 # Tailscale name, anything ssh can reach. Plain ssh, scp, rsync and any SSH-aware app see it too.
 set -euo pipefail
 
-VERSION="0.2.0"
+VERSION="0.2.1"
 RELEASES="https://github.com/ingeniomaps/fleet/releases"
 CONF_DIR="$HOME/.ssh/config.d"
 KEY="${FLEET_KEY:-$HOME/.ssh/id_ed25519_fleet}"

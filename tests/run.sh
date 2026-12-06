@@ -385,13 +385,37 @@ install_piped
 check "fails" failed
 check "keeps the file" grep -qx "not fleet" "$CASE_DIR/$BIN"
 
-new_case "the installer keeps a link to a clone"
+new_case "the installer replaces the link an install from a clone left"
+make_release 0.0.1
+mkdir -p "$CASE_DIR/home/.local/bin" "$CASE_DIR/clone/bin"
+cp "$ROOT/bin/fleet" "$CASE_DIR/clone/bin/fleet"
+ln -s "$CASE_DIR/clone/bin/fleet" "$CASE_DIR/$BIN"
+install_piped
+check "exits 0" ok
+check "installs a file, not a link" test -f "$CASE_DIR/$BIN" -a ! -L "$CASE_DIR/$BIN"
+check "leaves the clone's fleet untouched" cmp -s "$ROOT/bin/fleet" "$CASE_DIR/clone/bin/fleet"
+check "says what it replaced" says "replaced  the link to $CASE_DIR/clone/bin/fleet"
+installed_fleet --version
+check "the copy is the release" says "fleet 0.0.1"
+
+new_case "the installer replaces a link whose clone is gone"
 make_release 0.0.1
 mkdir -p "$CASE_DIR/home/.local/bin"
-ln -s "$ROOT/bin/fleet" "$CASE_DIR/$BIN"
+ln -s "$CASE_DIR/no-such-clone/bin/fleet" "$CASE_DIR/$BIN"
+install_piped
+check "exits 0" ok
+check "installs a file, not a link" test -f "$CASE_DIR/$BIN" -a ! -L "$CASE_DIR/$BIN"
+
+new_case "the installer keeps a link to something that is not fleet"
+make_release 0.0.1
+mkdir -p "$CASE_DIR/home/.local/bin"
+echo "not fleet" > "$CASE_DIR/other"
+ln -s "$CASE_DIR/other" "$CASE_DIR/$BIN"
 install_piped
 check "fails" failed
 check "keeps the link" test -L "$CASE_DIR/$BIN"
+check "keeps what it points to" grep -qx "not fleet" "$CASE_DIR/other"
+check "says how to remove it" says "rm $CASE_DIR/$BIN"
 
 new_case "FLEET_VERSION picks that release"
 # The fake curl only records the URL: the case is about which one the installer asks for.
