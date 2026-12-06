@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # fleet: drive your worker machines (nodes) from one master machine over SSH.
-# Each node lives in ~/.ssh/config.d/fleet-<name> as two SSH aliases for the same machine:
-# <name> reaches it over the local network, <name>-ts over Tailscale. Plain ssh, scp, rsync
-# and any SSH-aware app see both.
+# Each node lives in ~/.ssh/config.d/fleet-<name> as SSH aliases: <name> is its default route (the local
+# network, or Tailscale when that is all it has) and <name>-ts its Tailscale route, when it has one. Plain ssh,
+# scp, rsync and any SSH-aware app see them too.
 set -euo pipefail
 
 CONF_DIR="$HOME/.ssh/config.d"
@@ -10,6 +10,8 @@ KEY="${FLEET_KEY:-$HOME/.ssh/id_ed25519_fleet}"
 LOGIN_TUNNEL_SECONDS=600
 AWAY_WORD="away"
 VIA="lan"
+LAN_HOST="-"
+TS_HOST="-"
 
 # Message language: FLEET_LANG, then the usual locale variables, then the macOS system language; English otherwise.
 detect_lang() {
@@ -29,11 +31,13 @@ usage() {
   if [[ "$UI_LANG" == es ]]; then cat <<'EOF'
 Uso:
   fleet list                           nodos registrados
-  fleet add <nombre> <ip-red> <host-tailscale> [usuario] [puerto]
-                                       registra un nodo e instala tu llave (pide su clave una vez)
+  fleet add <nombre> [--lan <ip>] [--ts <host>] [--user <usuario>] [--port <puerto>]
+                                       registra un nodo con su ruta de red local, la de Tailscale o
+                                       las dos, e instala tu llave (pide su clave una vez)
   fleet remove <nombre>                borra el registro del nodo (no toca la máquina)
 
-Por defecto todo va por la red local. Antepón "away" para ir por Tailscale:
+Por defecto todo va por la red local (o por Tailscale si el nodo sólo tiene ésa). Antepón "away" para ir por
+Tailscale:
   fleet away <nombre> [lo mismo de abajo]      ej.: fleet away heavy claude api code/app
 
   fleet <nombre>                       entra a la sesión tmux "main" del nodo (la crea si no existe)
@@ -57,11 +61,13 @@ EOF
   else cat <<'EOF'
 Usage:
   fleet list                           registered nodes
-  fleet add <name> <lan-ip> <tailscale-host> [user] [port]
-                                       registers a node and installs your key (asks its password once)
+  fleet add <name> [--lan <ip>] [--ts <host>] [--user <user>] [--port <port>]
+                                       registers a node by its local network route, its Tailscale
+                                       route or both, and installs your key (asks its password once)
   fleet remove <name>                  forgets the node (does not touch the machine)
 
-Everything goes over the local network by default. Prefix "away" to go through Tailscale:
+Everything goes over the local network by default (or Tailscale, if that is the node's only route). Prefix "away"
+to go through Tailscale:
   fleet away <name> [same as below]            e.g.: fleet away heavy claude api code/app
 
   fleet <name>                         attaches to the node's "main" tmux session (creates it if missing)
@@ -86,18 +92,27 @@ EOF
 node_file() { echo "$CONF_DIR/fleet-$1"; }
 target() { if [[ "$VIA" == "tailscale" ]]; then echo "$1-ts"; else echo "$1"; fi; }
 
+# Prints the node's LAN and Tailscale hosts, "-" for a route it does not have. Files written before the
+# "# routes:" line existed are read from their Host blocks.
+node_hosts() {
+  awk '/^# routes: /{print $3, $4; found=1; exit}
+       /^Host /{cur=$2}
+       /HostName/{if (cur ~ /-ts$/) ts=$2; else lan=$2}
+       END{if (!found) print (lan == "" ? "-" : lan), (ts == "" ? "-" : ts)}' "$(node_file "$1")"
+}
+
 require_node() {
   [[ "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]] \
     || die "invalid name: '$1' (lowercase, digits and dashes)" "nombre inválido: '$1' (minúsculas, números y guiones)"
   [[ -f "$(node_file "$1")" ]] \
-    || die "unknown node '$1'. Register it with: fleet add $1 <lan-ip> <tailscale-host>" \
-           "no conozco el nodo '$1'. Regístralo con: fleet add $1 <ip-red> <host-tailscale>"
+    || die "unknown node '$1'. Register it with: fleet add $1 --lan <ip> --ts <host>" \
+           "no conozco el nodo '$1'. Regístralo con: fleet add $1 --lan <ip> --ts <host>"
 }
 
 # ssh exits 255 when it cannot connect; on the local network that usually means we are away from it.
 ssh_failed() {
   local rc="$1" node="$2"
-  if [[ "$rc" -eq 255 && "$VIA" == "lan" ]]; then
+  if [[ "$rc" -eq 255 && "$VIA" == "lan" && "$TS_HOST" != "-" ]]; then
     echo "fleet: $(msg "could not reach '$node' on the local network. If you are away, try: fleet $AWAY_WORD $node …" \
                        "no llegué a '$node' por la red local. Si estás lejos, prueba: fleet $AWAY_WORD $node …")" >&2
   fi
@@ -133,26 +148,35 @@ cmd_list() {
   shopt -s nullglob
   local files=("$CONF_DIR"/fleet-*)
   if [[ ${#files[@]} -eq 0 ]]; then
-    msg "No nodes yet. Add one with: fleet add <name> <lan-ip> <tailscale-host>" \
-        "No hay nodos. Agrega uno con: fleet add <nombre> <ip-red> <host-tailscale>"
+    msg "No nodes yet. Add one with: fleet add <name> --lan <ip> --ts <host>" \
+        "No hay nodos. Agrega uno con: fleet add <nombre> --lan <ip> --ts <host>"
     return
   fi
   printf '%-16s %-10s %-22s %s\n' "$(msg NAME NOMBRE)" "$(msg USER USUARIO)" "$(msg LAN RED)" TAILSCALE
+  local f n
   for f in "${files[@]}"; do
-    awk '/^Host /{cur=$2; if (n == "") n=$2}
-         /HostName/{if (cur ~ /-ts$/) ts=$2; else lan=$2}
-         /^  User /{u=$2}
-         END{printf "%-16s %-10s %-22s %s\n", n, u, lan, ts}' "$f"
+    n="${f##*/fleet-}"
+    printf '%-16s %-10s %-22s %s\n' "$n" "$(awk '/^  User /{print $2; exit}' "$f")" $(node_hosts "$n")
   done
 }
 
 cmd_add() {
-  local name="${1:-}" lan="${2:-}" ts="${3:-}" user="${4:-$USER}" port="${5:-22}"
-  [[ -n "$name" && -n "$lan" && -n "$ts" ]] \
-    || die "usage: fleet add <name> <lan-ip> <tailscale-host> [user] [port]" \
-           "uso: fleet add <nombre> <ip-red> <host-tailscale> [usuario] [puerto]"
+  local usage_en="usage: fleet add <name> [--lan <ip>] [--ts <host>] [--user <user>] [--port <port>] (at least one route)"
+  local usage_es="uso: fleet add <nombre> [--lan <ip>] [--ts <host>] [--user <usuario>] [--port <puerto>] (al menos una ruta)"
+  local name="${1:-}" lan="" ts="" user="$USER" port=22
+  [[ $# -gt 0 ]] && shift
+  while [[ $# -gt 0 ]]; do
+    [[ $# -ge 2 ]] || die "$usage_en" "$usage_es"
+    case "$1" in
+      --lan) lan="$2";; --ts) ts="$2";; --user) user="$2";; --port) port="$2";;
+      *) die "$usage_en" "$usage_es";;
+    esac
+    shift 2
+  done
+  [[ -n "$name" && ( -n "$lan" || -n "$ts" ) ]] || die "$usage_en" "$usage_es"
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] \
     || die "invalid name: '$name' (lowercase, digits and dashes)" "nombre inválido: '$name' (minúsculas, números y guiones)"
+  [[ "$port" =~ ^[0-9]+$ ]] || die "invalid port: '$port'" "puerto inválido: '$port'"
   case "$name" in list|add|remove|help|"$AWAY_WORD"|*-ts)
     die "'$name' cannot be a node name, pick another" "'$name' no sirve como nombre, elige otro";; esac
   [[ -f "$(node_file "$name")" ]] \
@@ -167,11 +191,12 @@ cmd_add() {
     ssh-keygen -t ed25519 -f "$KEY" -C "fleet@$(hostname -s)"
   fi
 
-  cat > "$(node_file "$name")" <<EOF
-Host $name
-  HostName $lan
-Host $name-ts
-  HostName $ts
+  # <name> is the default route: the LAN when there is one, Tailscale otherwise.
+  {
+    echo "# routes: ${lan:--} ${ts:--}"
+    printf 'Host %s\n  HostName %s\n' "$name" "${lan:-$ts}"
+    if [[ -n "$ts" ]]; then printf 'Host %s-ts\n  HostName %s\n' "$name" "$ts"; fi
+    cat <<EOF
 Host $name $name-ts
   IgnoreUnknown UseKeychain
   ConnectTimeout 8
@@ -187,15 +212,22 @@ Host $name $name-ts
   ControlPath ~/.ssh/cm/%r@%h:%p
   ControlPersist 10m
 EOF
+  } > "$(node_file "$name")"
   chmod 600 "$(node_file "$name")"
-  msg "Registered '$name': LAN $lan, Tailscale $ts ($user, port $port)." \
-      "Registrado '$name': red $lan, Tailscale $ts ($user, puerto $port)."
-  msg "Installing your key (asks the node's password once). If you are not on its network, stop and run:" \
-      "Instalando tu llave (pide la clave del nodo una vez). Si no estás en su red, corta y corre:"
-  echo "  ssh-copy-id -i $KEY.pub $name-ts"
+  msg "Registered '$name': LAN ${lan:--}, Tailscale ${ts:--} ($user, port $port)." \
+      "Registrado '$name': red ${lan:--}, Tailscale ${ts:--} ($user, puerto $port)."
+  msg "Installing your key (asks the node's password once)." "Instalando tu llave (pide la clave del nodo una vez)."
+  if [[ -n "$lan" && -n "$ts" ]]; then
+    msg "If you are not on its network, stop and run:" "Si no estás en su red, corta y corre:"
+    echo "  ssh-copy-id -i $KEY.pub $name-ts"
+  fi
   ssh-copy-id -i "$KEY.pub" "$name"
-  msg "Done. Same network: fleet $name   ·   away: fleet $AWAY_WORD $name" \
-      "Listo. En la misma red: fleet $name   ·   lejos: fleet $AWAY_WORD $name"
+  if [[ -n "$lan" && -n "$ts" ]]; then
+    msg "Done. Same network: fleet $name   ·   away: fleet $AWAY_WORD $name" \
+        "Listo. En la misma red: fleet $name   ·   lejos: fleet $AWAY_WORD $name"
+  else
+    msg "Done: fleet $name" "Listo: fleet $name"
+  fi
 }
 
 cmd_remove() {
@@ -250,8 +282,10 @@ cmd_screen() {
 
 # BatchMode makes ssh fail instead of asking for a password, so "ok" proves the key works.
 cmd_check() {
-  local node="$1" alias reach="" err
-  for alias in "$node" "$node-ts"; do
+  local node="$1" alias aliases=() reach="" err
+  [[ "$LAN_HOST" != "-" ]] && aliases+=("$node")
+  [[ "$TS_HOST" != "-" ]] && aliases+=("$node-ts")
+  for alias in "${aliases[@]}"; do
     if err="$(ssh -o BatchMode=yes -o ConnectTimeout=5 "$alias" true 2>&1)"; then
       printf '%-12s ok    %s\n' "$alias" "$(ssh -G "$alias" 2>/dev/null | awk '/^hostname /{print $2}')"
       [[ -z "$reach" ]] && reach="$alias"
@@ -310,6 +344,13 @@ main() {
 
   local node="$first"; shift
   require_node "$node"
+  read -r LAN_HOST TS_HOST < <(node_hosts "$node")
+  if [[ "$TS_HOST" == "-" && "$VIA" == "tailscale" ]]; then
+    die "'$node' has no Tailscale route. Re-register it with both: fleet remove $node, then fleet add $node --lan … --ts …" \
+        "'$node' no tiene ruta de Tailscale. Regístralo con las dos: fleet remove $node y después fleet add $node --lan … --ts …"
+  fi
+  # A node reachable only through Tailscale goes there by default.
+  [[ "$LAN_HOST" == "-" ]] && VIA="tailscale"
   local action="${1:-}"; [[ $# -gt 0 ]] && shift
   case "$action" in
     "") remote "$node" -t "$(session_cmd main "" "")";;

@@ -42,14 +42,14 @@ Se hace una vez en cada máquina de trabajo, antes de `fleet add`.
 **Windows** todavía no está soportado: fleet corre sus comandos en el nodo con un shell POSIX y tmux, y el OpenSSH de
 Windows abre cmd o PowerShell.
 
-Inicia sesión en Tailscale con la misma cuenta del master en todos los nodos. Anota la IP de red local del nodo y su
-nombre de Tailscale (o su IP `100.x`): `fleet add` pide las dos.
+Inicia sesión en Tailscale con la misma cuenta del master en todos los nodos. Anota la IP de red local del nodo, su
+nombre de Tailscale (o su IP `100.x`), o las dos: `fleet add` necesita al menos una.
 
 ## Usar
 
 ```bash
-fleet add heavy 192.168.1.50 heavy.tu-tailnet.ts.net yo   # una vez por nodo: crea una llave y la instala
-fleet heavy check                                         # red, Tailscale, llave y lo que tiene el nodo
+fleet add heavy --lan 192.168.1.50 --ts heavy.tu-tailnet.ts.net --user yo   # una vez por nodo: instala tu llave
+fleet heavy check                                    # red, Tailscale, llave y lo que tiene el nodo
 
 fleet heavy claude api code/app      # Claude Code en una sesión de tmux; Ctrl-b d lo deja corriendo
 fleet heavy sessions                 # qué hay abierto
@@ -60,7 +60,9 @@ fleet heavy login '<url>'            # un login que redirige a localhost:<puerto
 fleet heavy screen                   # el escritorio del nodo por VNC
 ```
 
-Todo va por la red local. Pon `away` delante para ir por Tailscale:
+Un nodo puede tener una sola ruta: deja fuera `--lan` si a la máquina sólo llegas por Tailscale, o `--ts` si no tiene
+Tailscale. Todo va por la red local; pon `away` delante para ir por Tailscale (un nodo que sólo tiene Tailscale va
+siempre por ahí):
 
 ```bash
 fleet away heavy claude api code/app
@@ -70,8 +72,9 @@ fleet away heavy claude api code/app
 
 ## Cómo funciona
 
-- **Dos caminos por nodo.** `~/.ssh/config.d/fleet-heavy` define `heavy` (red local) y `heavy-ts` (Tailscale) para la
-  misma máquina, con una sola llave (`~/.ssh/id_ed25519_fleet`) y reutilización de conexiones.
+- **Uno o dos caminos por nodo.** `~/.ssh/config.d/fleet-heavy` define `heavy` (su ruta por defecto: la red local, o
+  Tailscale si es la única) y `heavy-ts` (Tailscale) para la misma máquina, con una sola llave
+  (`~/.ssh/id_ed25519_fleet`) y reutilización de conexiones.
 - **Las sesiones sobreviven a la desconexión** cuando el nodo tiene tmux. Sin tmux igual tienes sesión, pero termina al
   desconectarte, y `sessions` y `close` no están disponibles.
 - **Nodos macOS:** una sesión por SSH ve el llavero bloqueado, así que las herramientas que guardan ahí su login (`gh`,

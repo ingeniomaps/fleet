@@ -41,14 +41,14 @@ Do this once on each worker machine, before `fleet add`.
 **Windows** is not supported yet: fleet runs its commands through a POSIX shell and tmux on the node, and Windows'
 OpenSSH opens cmd or PowerShell.
 
-Sign every node into the same Tailscale account as the master. Note the node's LAN IP and its Tailscale name (or
-`100.x` IP): `fleet add` takes both.
+Sign every node into the same Tailscale account as the master. Note the node's LAN IP, its Tailscale name (or `100.x`
+IP), or both: `fleet add` needs at least one.
 
 ## Use
 
 ```bash
-fleet add heavy 192.168.1.50 heavy.your-tailnet.ts.net me   # once per node: creates a key, installs it
-fleet heavy check                                           # network, Tailscale, key, what the node has
+fleet add heavy --lan 192.168.1.50 --ts heavy.your-tailnet.ts.net --user me   # once per node: installs your key
+fleet heavy check                                    # network, Tailscale, key, what the node has
 
 fleet heavy claude api code/app      # Claude Code in a tmux session; Ctrl-b d leaves it running
 fleet heavy sessions                 # what is open
@@ -59,7 +59,9 @@ fleet heavy login '<url>'            # a login that redirects to localhost:<port
 fleet heavy screen                   # the node's desktop over VNC
 ```
 
-Everything goes over the local network. Put `away` first to go through Tailscale instead:
+A node can have just one route: leave out `--lan` for a machine you only reach through Tailscale, or `--ts` for one
+that has no Tailscale. Everything goes over the local network; put `away` first to go through Tailscale instead (a
+node with only Tailscale always goes that way):
 
 ```bash
 fleet away heavy claude api code/app
@@ -69,8 +71,9 @@ fleet away heavy claude api code/app
 
 ## How it works
 
-- **Two routes per node.** `~/.ssh/config.d/fleet-heavy` defines `heavy` (LAN) and `heavy-ts` (Tailscale) for the same
-  machine, sharing one key (`~/.ssh/id_ed25519_fleet`) and connection reuse.
+- **One or two routes per node.** `~/.ssh/config.d/fleet-heavy` defines `heavy` (its default route: the LAN, or
+  Tailscale if that is all it has) and `heavy-ts` (Tailscale) for the same machine, sharing one key
+  (`~/.ssh/id_ed25519_fleet`) and connection reuse.
 - **Sessions survive disconnects** when the node has tmux. Without it you still get a session, but it ends when you
   disconnect, and `sessions` and `close` are not available.
 - **macOS nodes:** an SSH session sees the login keychain locked, so tools that keep their login there (`gh`, Claude
