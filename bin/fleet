@@ -4,7 +4,8 @@
 # Tailscale name, anything ssh can reach. Plain ssh, scp, rsync and any SSH-aware app see it too.
 set -euo pipefail
 
-VERSION="0.1.0"
+VERSION="0.2.0"
+RELEASES="https://github.com/ingeniomaps/fleet/releases"
 CONF_DIR="$HOME/.ssh/config.d"
 KEY="${FLEET_KEY:-$HOME/.ssh/id_ed25519_fleet}"
 LOGIN_TUNNEL_SECONDS=600
@@ -34,6 +35,8 @@ Uso:
                                        cambia la dirección, el usuario o el puerto de un nodo
   fleet remove <nombre>                borra el registro del nodo (no toca la máquina)
   fleet doctor                         revisa esta máquina: lo que le falta como master y como nodo
+  fleet upgrade                        instala la última versión publicada
+  fleet uninstall                      quita fleet de esta máquina (deja tus nodos y tu llave)
 
   fleet <nombre>                       entra a la sesión tmux "main" del nodo (la crea si no existe)
   fleet <nombre> open <sesion> [carpeta]
@@ -63,6 +66,8 @@ Usage:
                                        changes a node's address, user or port
   fleet remove <name>                  forgets the node (does not touch the machine)
   fleet doctor                         checks this machine: what it lacks as a master and as a node
+  fleet upgrade                        installs the latest released version
+  fleet uninstall                      removes fleet from this machine (keeps your nodes and your key)
 
   fleet <name>                         attaches to the node's "main" tmux session (creates it if missing)
   fleet <name> open <session> [dir]    attaches to another tmux session, optionally in that directory
@@ -193,7 +198,7 @@ cmd_add() {
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] \
     || die "invalid name: '$name' (lowercase, digits and dashes)" "nombre inválido: '$name' (minúsculas, números y guiones)"
   check_node_fields "$host" "$user" "$port"
-  case "$name" in list|add|edit|remove|doctor|help|version)
+  case "$name" in list|add|edit|remove|doctor|upgrade|uninstall|help|version)
     die "'$name' cannot be a node name, pick another" "'$name' no sirve como nombre, elige otro";; esac
   [[ -f "$(node_file "$name")" ]] \
     && die "'$name' already exists; change it with «fleet edit ${name}» or remove it with «fleet remove ${name}»" \
@@ -473,14 +478,14 @@ cmd_doctor() {
 
   section "$(msg "As master · to reach nodes" "Como master · para entrar a nodos")"
   if v="$(command -v fleet 2>/dev/null)"; then row fleet ok "$v"
-  else row fleet missing "$(msg "not on PATH: run install.sh" "no está en el PATH: corre install.sh")"; fi
+  else row fleet missing "$(msg "not on PATH: run the installer again" "no está en el PATH: corre de nuevo el instalador")"; fi
   if command -v ssh >/dev/null 2>&1; then row ssh ok "$(ssh -V 2>&1)"
   else row ssh missing "$(msg "no OpenSSH client" "sin cliente OpenSSH")"; fi
   # shellcheck disable=SC2088 # the ~ is text shown to the user, not a path to expand
   if grep -qsxF "Include config.d/fleet-*" "$HOME/.ssh/config"; then
     row "ssh config" ok "$(msg "includes the node files" "incluye los archivos de nodos")"
-  else row "ssh config" missing "$(msg "~/.ssh/config does not include config.d/fleet-*: run install.sh" \
-                                       "~/.ssh/config no incluye config.d/fleet-*: corre install.sh")"; fi
+  else row "ssh config" missing "$(msg "~/.ssh/config does not include config.d/fleet-*: run the installer again" \
+                                       "~/.ssh/config no incluye config.d/fleet-*: corre de nuevo el instalador")"; fi
   if [[ -f "$KEY" ]]; then row key ok "$KEY"
   else row key warn "$(msg "none yet; the first «fleet add» creates it" "aún no hay; la crea el primer «fleet add»")"; fi
   n="$(shopt -s nullglob; set -- "$CONF_DIR"/fleet-*; echo $#)"
@@ -545,6 +550,58 @@ cmd_doctor() {
   printf '\n%s · %s · %s\n' "$(paint 32 "✓ $N_OK")" "$(paint 33 "! $N_WARN")" "$(paint 31 "✗ $N_MISSING")"
 }
 
+# The release's installer does the work: it checks the download and moves it over this file in one step.
+cmd_upgrade() {
+  local self="${BASH_SOURCE[0]}" dest="$HOME/.local/bin/fleet" url="${FLEET_RELEASE_URL:-$RELEASES/latest/download}"
+  if [[ -L "$self" || -f "$(dirname "$self")/../install.sh" ]]; then
+    die "this fleet runs from a clone; update it there with «git pull»" \
+        "este fleet corre desde un clon; actualízalo ahí con «git pull»"
+  fi
+  [[ "$self" -ef "$dest" ]] \
+    || die "upgrade only replaces $dest, and this fleet is $self" "upgrade sólo reemplaza $dest, y este fleet es $self"
+  command -v curl >/dev/null 2>&1 || die "curl is needed to download fleet" "hace falta curl para descargar fleet"
+  curl -fsSL "${url%/}/install.sh" | bash \
+    || die "the upgrade failed; fleet $VERSION is still installed" "la actualización falló; sigue instalado fleet $VERSION"
+}
+
+# Keeps the node files and the fleet key, which hold your nodes and your access to them, and says where they are.
+cmd_uninstall() {
+  local dest="$HOME/.local/bin/fleet" config="$HOME/.ssh/config" include="Include config.d/fleet-*" tmp n
+  # -ef follows links, so this matches the copy itself and a link to the clone that is running.
+  if [[ "$dest" -ef "${BASH_SOURCE[0]}" ]]; then
+    rm -f -- "$dest"
+    msg "removed   $dest" "quitado   $dest"
+  elif [[ -e "$dest" || -L "$dest" ]]; then
+    msg "kept      $dest: it is not this fleet" "se queda  $dest: no es este fleet" >&2
+  else
+    msg "ok        $dest was not there" "ok        $dest no estaba"
+  fi
+
+  # Writing through cat keeps a symlinked config intact; only the exact line the installer added goes.
+  if grep -qsxF "$include" "$config"; then
+    tmp="$(mktemp)"
+    grep -vxF "$include" "$config" > "$tmp" || true
+    cat "$tmp" > "$config"
+    rm -f "$tmp"
+    msg "updated   $config (removed: $include)" "cambiado  $config (quitado: $include)"
+  else
+    msg "ok        $config did not include fleet nodes" "ok        $config no incluía los nodos de fleet"
+  fi
+
+  n="$(shopt -s nullglob; set -- "$CONF_DIR"/fleet-*; echo $#)"
+  if [[ "$n" -gt 0 || -f "$KEY" ]]; then
+    echo
+    msg "Kept, delete them yourself if you no longer need them:" "Se quedan; bórralos tú si ya no los necesitas:"
+    if [[ "$n" -gt 0 ]]; then
+      msg "  $n node file(s): $CONF_DIR/fleet-*" "  $n archivo(s) de nodo: $CONF_DIR/fleet-*"
+    fi
+    if [[ -f "$KEY" ]]; then
+      msg "  the fleet key: $KEY and $KEY.pub (still authorized on your nodes)" \
+          "  la llave de fleet: $KEY y $KEY.pub (sigue autorizada en tus nodos)"
+    fi
+  fi
+}
+
 main() {
   case "${1:-}" in
     ""|help|-h|--help) usage; echo; cmd_list; return;;
@@ -553,6 +610,8 @@ main() {
     edit) shift; cmd_edit "$@"; return;;
     remove) shift; cmd_remove "$@"; return;;
     doctor) cmd_doctor; return;;
+    upgrade) cmd_upgrade; return;;
+    uninstall) cmd_uninstall; return;;
     version|--version|-V) echo "fleet $VERSION"; return;;
   esac
 
